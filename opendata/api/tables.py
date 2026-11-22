@@ -34,7 +34,7 @@ from opendata.pipeline.table_page import page_sql, table_shape
 from opendata.utils.constants import CSV_EXPORT_BATCH_SIZE, XLSX_EXPORT_ROW_LIMIT
 from opendata.utils.db_result import get_columns_from_result
 from opendata.utils.helpers import safe_table_name
-from opendata.utils.serialization import serialize_for_csv, serialize_for_json
+from opendata.utils.serialization import escape_csv_formula, serialize_for_csv, serialize_for_json
 
 router = APIRouter()
 
@@ -47,7 +47,16 @@ def _stream_xlsx_export(
     """Build StreamingResponse for Excel export."""
     import pandas as pd
 
-    df = pd.DataFrame(rows, columns=columns)
+    # P0-09: openpyxl treats a cell beginning with =/+/-/@ (or tab/CR) as a
+    # formula, so externally acquired strings like "=cmd|'/c calc'!A0" would
+    # execute when the workbook is opened. Neutralize text cells with the same
+    # OWASP apostrophe prefix the CSV path already uses; non-strings
+    # (Decimal/dates/numbers) are left untouched to preserve column types.
+    safe_rows = [
+        tuple(escape_csv_formula(cell) if isinstance(cell, str) else cell for cell in row)
+        for row in rows
+    ]
+    df = pd.DataFrame(safe_rows, columns=columns)
     buf = io.BytesIO()
     df.to_excel(buf, index=False, engine="openpyxl")
     buf.seek(0)
