@@ -222,3 +222,62 @@ class TestExecuteRetry:
         with patch("opendata.services.execution_service.ExecutionService", mock_es_cls):
             result = await svc.execute_retry(original_exec, task, 1)
         assert result is False
+
+
+class TestRetrySessionIsolation:
+    """AC4-34: background retries can run on a dedicated session."""
+
+    @pytest.mark.asyncio
+    async def test_execute_retry_uses_injected_session(self):
+        from opendata.services.retry_service import RetryService
+
+        shared = AsyncMock()
+        dedicated = AsyncMock()
+        svc = RetryService(shared)
+
+        original_exec = MagicMock()
+        original_exec.execution_id = "orig"
+        original_exec.triggered_by = "scheduler"
+        original_exec.operator_id = None
+
+        task = MagicMock()
+        task.id = 7
+        task.script_id = "s1"
+        task.parameters = {}
+        task.timeout = 30
+
+        new_exec = MagicMock()
+        new_exec.execution_id = "new7"
+        new_exec.retry_count = 0
+
+        es = MagicMock()
+        es.return_value.create_execution = AsyncMock(return_value=new_exec)
+        es.return_value.update_execution = AsyncMock()
+
+        ds = MagicMock()
+        ds.return_value.execute_script = AsyncMock(
+            return_value={"success": True, "rows_processed": 1}
+        )
+
+        import sys
+        import types
+
+        fake_es = types.ModuleType("opendata.services.execution_service")
+        fake_es.ExecutionService = es
+        fake_ds = types.ModuleType("opendata.services.data_service")
+        fake_ds.DataService = ds
+
+        with (
+            patch.dict(sys.modules, {
+                "opendata.services.execution_service": fake_es,
+                "opendata.services.data_service": fake_ds,
+            }),
+        ):
+            ok = await svc.execute_retry(original_exec, task, 1, session=dedicated)
+
+        assert ok is True
+        # Services must be bound to the dedicated session, never the shared one.
+        es.assert_called_with(dedicated)
+        ds.assert_called_with(dedicated)
+        dedicated.commit.assert_awaited()
+        shared.commit.assert_not_called()
