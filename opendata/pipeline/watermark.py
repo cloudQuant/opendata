@@ -160,12 +160,20 @@ def replay_since(
         The batches in write order (oldest first).
     """
     bounded = max(1, min(limit, MAX_REPLAY_LIMIT))
+    # When since_batch_id is known, replay every batch after its seq (unchanged).
+    # When it is unknown/expired (the inner lookup yields NULL), fall back to
+    # MAX(seq) - limit so the predicate selects the most recent ``limit`` batches
+    # (the tail), honoring the docstring instead of COALESCE(..., 0) which
+    # returned the oldest head of the stream and replayed stale events.
     rows = _fetch(
         engine,
         "SELECT `batch_id`, `domain`, `source`, `layer`, `window_start`, `window_end`, "  # noqa: S608  # nosec B608  # WATERMARK_TABLE literal; :binds
         "`rows_written`, `created_at`, `seq` FROM `" + WATERMARK_TABLE + "` "  # nosec B608  # WATERMARK_TABLE literal; :binds
-        "WHERE `domain` = :domain AND `seq` > COALESCE("
-        "(SELECT `seq` FROM `" + WATERMARK_TABLE + "` WHERE `batch_id` = :since), 0) "
+        "WHERE `domain` = :domain AND `seq` > COALESCE( "
+        "(SELECT `seq` FROM `" + WATERMARK_TABLE + "` "  # nosec B608  # WATERMARK_TABLE literal; :binds
+        "WHERE `batch_id` = :since AND `domain` = :domain LIMIT 1), "
+        "(SELECT COALESCE(MAX(`seq`) - :limit, 0) FROM `" + WATERMARK_TABLE + "` "  # nosec B608  # WATERMARK_TABLE literal; :binds
+        "WHERE `domain` = :domain)) "
         "ORDER BY `seq` ASC LIMIT :limit",
         {"domain": domain, "since": since_batch_id, "limit": bounded},
     )
