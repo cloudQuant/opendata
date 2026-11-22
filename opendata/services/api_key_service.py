@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from opendata.core.config import settings
 from opendata.models.api_key import ApiKey, ApiKeyStatus
@@ -291,6 +291,25 @@ class ApiKeyService:
             raise ApiKeyError(
                 f"owner {record.owner_user_id} of API key {record.id} no longer exists"
             )
+
+        # Atomic state transition: two concurrent rotations can both pass the
+        # check above and each issue a replacement. A conditional UPDATE makes
+        # only one winner; if zero rows match, another request already revoked
+        # the key, so fail closed instead of double-issuing (AC4-05).
+        now = datetime.now(timezone.utc)
+        result = await self._db.execute(
+            update(ApiKey)
+            .where(ApiKey.id == record.id, ApiKey.status == ApiKeyStatus.ACTIVE)
+            .values(status=ApiKeyStatus.REVOKED, rotated_at=now)
+        )
+        if result.rowcount != 1:
+            await self._db.rollback()
+            raise ApiKeyError(
+                f"API key {record.id} cannot be rotated (already revoked by another request)"
+            )
+        record.status = ApiKeyStatus.REVOKED
+        record.rotated_at = now
+
         return await self.issue(
             owner=owner,
             name=record.name,
