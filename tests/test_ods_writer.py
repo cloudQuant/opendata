@@ -165,6 +165,19 @@ class TestPlanFrame:
                 batch_id="short",
             )
 
+    @pytest.mark.parametrize("empty_key", [(), []])
+    def test_empty_business_key_fails_closed(self, empty_key):
+        # AC4-33: an empty key makes ON DUPLICATE KEY UPDATE never match, so each
+        # run would append duplicate rows. The planner must fail closed.
+        with pytest.raises(ValueError, match="at least one column"):
+            plan_frame(
+                _frame(),
+                table_columns=["symbol", "trade_date", "close"],
+                key=empty_key,
+                source="akshare",
+                batch_id=BATCH_ID,
+            )
+
 
 class TestStatementShapes:
     """The staging SQL the orchestration assembles, verbatim."""
