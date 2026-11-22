@@ -177,6 +177,15 @@ class Settings(BaseSettings):
     )
     algorithm: str = Field(default="HS256", description="JWT algorithm")
 
+    # Bootstrap admin credential. Read through pydantic-settings so a value in
+    # ``.env`` works (os.getenv cannot see env_file values). Used by init_db.
+    admin_default_password: str | None = Field(
+        default=None,
+        repr=False,
+        exclude=True,
+        description="ADMIN_DEFAULT_PASSWORD: bootstrap admin password; fail-closed if unset",
+    )
+
     # Email Settings
     smtp_host: str | None = Field(default=None, description="SMTP server host")
     smtp_port: int = Field(default=587, description="SMTP server port")
