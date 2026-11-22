@@ -4,6 +4,7 @@ Database settings API endpoints.
 Provides endpoints for managing database connection configurations.
 """
 
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -130,6 +131,22 @@ async def get_warehouse_config(
     )
 
 
+def _sanitize_connection_error(exc: Exception, request: TestConnectionRequest) -> str:
+    """Build a diagnostic message that never carries the credential or URL.
+
+    Driver/SQLAlchemy errors can embed the full connection string (including
+    the plaintext password), so strip the password and any URL-like fragment
+    before returning text to the client (OCR settings.py:169).
+    """
+    text = str(exc)
+    password = getattr(request, "password", None)
+    if password:
+        text = text.replace(password, "***")
+    # Remove scheme://user:pass@... URL fragments if a driver echoes one.
+    text = re.sub(r"[a-zA-Z][\w+.-]*://[^\s'\"]+", "<connection-url>", text)
+    return f"数据库连接失败: {text}" if text else "数据库连接失败，请检查主机、端口、账号与密码"
+
+
 async def _test_connection_impl(request: TestConnectionRequest) -> TestConnectionResponse:
     """Shared implementation for database connection tests."""
     try:
@@ -164,11 +181,23 @@ async def _test_connection_impl(request: TestConnectionRequest) -> TestConnectio
         # aiomysql not available, try with SQLAlchemy
         try:
             from sqlalchemy import create_engine
+            from sqlalchemy.engine import URL
             from sqlalchemy.pool import QueuePool
 
+            # Build the URL via URL.create so reserved characters in the
+            # password/user/database are percent-encoded. A raw f-string would
+            # both fail parsing and leak the plaintext password inside the
+            # resulting ArgumentError message (OCR settings.py:169).
+            url = URL.create(
+                drivername="mysql+pymysql",
+                username=request.user,
+                password=request.password,
+                host=request.host,
+                port=request.port,
+                database=request.database,
+            )
             engine = create_engine(
-                f"mysql+pymysql://{request.user}:{request.password}@"
-                f"{request.host}:{request.port}/{request.database}",
+                url,
                 poolclass=QueuePool,
                 pool_size=1,
                 max_overflow=0,
@@ -182,16 +211,20 @@ async def _test_connection_impl(request: TestConnectionRequest) -> TestConnectio
                 message="数据库连接成功",
             )
 
-        except Exception as e:
+        except Exception as exc:
+            # Never echo the raw driver exception: SQLAlchemy URL errors can
+            # embed the full connection string, including the plaintext password.
+            logger.exception("Database connection test failed")
             return TestConnectionResponse(
                 success=False,
-                message=f"数据库连接失败: {e!s}",
+                message=_sanitize_connection_error(exc, request),
             )
 
-    except Exception as e:
+    except Exception as exc:
+        logger.exception("Database connection test failed")
         return TestConnectionResponse(
             success=False,
-            message=f"数据库连接失败: {e!s}",
+            message=_sanitize_connection_error(exc, request),
         )
 
 
