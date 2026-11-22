@@ -14,6 +14,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from opendata.data_fetch.configs import SCRIPT_CATEGORIES
 from opendata.models.data_script import DataScript, ScriptFrequency
 
+#: Only scripts under the managed collection package may be imported/executed.
+#: ``module_path`` is a free-text column writable through admin endpoints, so
+#: without this allowlist it is an arbitrary-import/RCE primitive (P0-08).
+ALLOWED_SCRIPT_MODULE_PREFIX = "opendata.data_fetch.scripts."
+#: Dotted-module identifier; rejects path separators, spaces and traversal.
+_MODULE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
+def _validate_script_module_path(module_path: str) -> None:
+    """Reject any module path outside the managed scripts namespace.
+
+    Raises:
+        ValueError: if the path is not a valid dotted name inside
+            ``opendata.data_fetch.scripts`` (covers absolute paths, ``..``
+            traversal, stdlib modules like ``os``, and core packages).
+    """
+    if not isinstance(module_path, str) or not module_path:
+        raise ValueError("module_path must be a non-empty dotted module name")
+    if not _MODULE_NAME_RE.match(module_path):
+        raise ValueError(f"module_path {module_path!r} is not a valid module name")
+    if not module_path.startswith(ALLOWED_SCRIPT_MODULE_PREFIX):
+        raise ValueError(
+            "module_path must live under the managed "
+            f"{ALLOWED_SCRIPT_MODULE_PREFIX!r} namespace"
+        )
+    # Defense in depth: even inside the prefix, no segment may be a traversal.
+    if any(segment in ("", ".", "..") for segment in module_path.split(".")):
+        raise ValueError(f"module_path {module_path!r} contains an invalid segment")
+
 
 class ScriptService:
     """Data acquisition script management service."""
@@ -202,6 +231,10 @@ class ScriptService:
             raise ValueError(f"Script has no module_path: {script_id}")
 
         try:
+            # P0-08: confine dynamic import to the managed scripts namespace so
+            # a compromised/typo'd module_path cannot import stdlib (e.g. "os")
+            # or core packages and invoke arbitrary callables.
+            _validate_script_module_path(script.module_path)
             module = importlib.import_module(script.module_path)
             func_name = script.function_name or "main"
             func = self._resolve_entrypoint(module, func_name)
