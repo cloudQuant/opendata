@@ -158,6 +158,15 @@ class RetryService:
                     task.timeout,
                 )
 
+                # execute_script never raises on script failure; it returns a
+                # dict with success=False. Without this check a failed retry was
+                # persisted as COMPLETED (rows_after=0) and the retry chain broke
+                # because should_retry only acts on FAILED (P0-04).
+                if not result.get("success"):
+                    raise RuntimeError(
+                        result.get("error") or "script execution reported failure"
+                    )
+
                 end_time = datetime.now(timezone.utc)
 
                 # Update execution with success
