@@ -303,3 +303,54 @@ class TestGetCurrentUser:
         """Test getting current user without auth."""
         response = await test_client.get("/api/auth/me")
         assert response.status_code == 401
+
+
+class TestPasswordChangeInvalidation:
+    """AC4-03: changing the password invalidates previously issued tokens."""
+
+    @pytest.mark.asyncio
+    async def test_old_tokens_fail_after_password_change(self, test_client: AsyncClient):
+        email = "pwchange@example.com"
+        old_pw = "Password123!"
+        new_pw = "BrandNewPass456!"
+
+        reg = await test_client.post(
+            "/api/auth/register",
+            json={"email": email, "password": old_pw, "password_confirm": old_pw},
+        )
+        tokens = reg.json()["data"]
+        old_access = tokens["access_token"]
+        old_refresh = tokens["refresh_token"]
+        auth = {"Authorization": f"Bearer {old_access}"}
+
+        # Sanity: the access token works before the change.
+        ok = await test_client.get("/api/auth/me", headers=auth)
+        assert ok.status_code == 200
+
+        changed = await test_client.post(
+            "/api/auth/change-password",
+            headers=auth,
+            json={"old_password": old_pw, "new_password": new_pw},
+        )
+        assert changed.status_code == 200
+
+        # The old access token is now rejected.
+        after = await test_client.get("/api/auth/me", headers=auth)
+        assert after.status_code == 401
+
+        # The old refresh token cannot mint new access tokens.
+        replay = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": old_refresh}
+        )
+        assert replay.status_code == 401
+
+        # The new password still authenticates.
+        relogin = await test_client.post(
+            "/api/auth/login", json={"email": email, "password": new_pw}
+        )
+        assert relogin.status_code == 200
+        new_access = relogin.json()["data"]["access_token"]
+        me = await test_client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {new_access}"}
+        )
+        assert me.status_code == 200

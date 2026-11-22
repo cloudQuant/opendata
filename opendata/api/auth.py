@@ -28,6 +28,7 @@ from opendata.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
+    token_predates_password_change,
     verify_password,
     verify_token,
 )
@@ -269,6 +270,15 @@ async def refresh_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
+        )
+
+    # A refresh token issued before the latest password change must not mint
+    # new access tokens (AC4-03 password-change invalidation).
+    if token_predates_password_change(payload, user.password_changed_at):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token invalidated by password change",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     # Rotate: revoke the presented refresh token so it cannot be replayed, then

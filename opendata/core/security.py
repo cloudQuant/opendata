@@ -77,6 +77,7 @@ def create_access_token(
     to_encode.update(
         {
             "exp": expire,
+            "iat": datetime.now(timezone.utc),
             "type": "access",
         }
     )
@@ -112,6 +113,7 @@ def create_refresh_token(
     to_encode.update(
         {
             "exp": expire,
+            "iat": datetime.now(timezone.utc),
             "type": "refresh",
             # Unique per issuance so rotation produces a distinct token: the
             # blacklist hashes the whole token, so without jti rotating would
@@ -174,6 +176,27 @@ def verify_token(token: str, token_type: str = "access") -> dict[str, Any] | Non
         return None
 
     return payload
+
+
+def token_predates_password_change(
+    payload: dict[str, Any], password_changed_at: datetime | None
+) -> bool:
+    """Return True if a token was issued before the user's last password change.
+
+    Tokens carry an ``iat`` (issued-at, epoch seconds via PyJWT). After a
+    password change, tokens issued earlier must no longer authenticate. Tokens
+    without ``iat`` (legacy) and users that never changed their password are
+    allowed, preserving backward compatibility.
+    """
+    if password_changed_at is None:
+        return False
+    iat = payload.get("iat")
+    if iat is None:
+        return False
+    changed = password_changed_at
+    if changed.tzinfo is None:
+        changed = changed.replace(tzinfo=timezone.utc)
+    return float(iat) < changed.timestamp()
 
 
 class PermissionChecker:

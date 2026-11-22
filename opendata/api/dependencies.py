@@ -21,7 +21,7 @@ from opendata.core.api_key_rate_limit import (
 )
 from opendata.core.config import settings
 from opendata.core.database import get_db
-from opendata.core.security import verify_token
+from opendata.core.security import token_predates_password_change, verify_token
 from opendata.models.user import User, UserRole
 from opendata.services.api_key_service import (
     KEY_PREFIX,
@@ -153,6 +153,15 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is disabled",
+        )
+
+    # Reject tokens issued before the user's most recent password change so a
+    # stolen token cannot survive a password reset (AC4-03).
+    if token_predates_password_change(payload, user.password_changed_at):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token invalidated by password change",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     return user
