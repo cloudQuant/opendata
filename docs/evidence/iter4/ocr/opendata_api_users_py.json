@@ -1,0 +1,72 @@
+{
+  "status": "success",
+  "llm": {
+    "provider": "ark-plan",
+    "model": "deepseek-v4-flash"
+  },
+  "summary": {
+    "files_reviewed": 1,
+    "comments": 4,
+    "total_tokens": 134854,
+    "input_tokens": 126417,
+    "output_tokens": 8437,
+    "cache_read_tokens": 100352,
+    "elapsed": "2m4s"
+  },
+  "tool_calls": {
+    "total": 13,
+    "by_tool": {
+      "code_comment": 1,
+      "code_search": 7,
+      "file_read": 5
+    },
+    "failure": 0,
+    "failure_by_tool": {},
+    "failure_details": []
+  },
+  "comments": [
+    {
+      "path": "opendata/api/users.py",
+      "content": "`update_user` bypasses the last-admin protection that `delete_user` enforces: an admin can set the sole remaining admin's `role=User` or `is_active=False` (including their own account), achieving the same permanent admin lockout that the delete endpoint explicitly forbids. Consider mirroring the last-admin check here for role/is_active changes, or at minimum prevent self-demotion/deactivation.",
+      "existing_code": "    if role is not None:\n        user.role = role\n    if is_active is not None:\n        user.is_active = is_active",
+      "start_line": 147,
+      "end_line": 150,
+      "thinking": "UserResponse doesn't expose hashed_password or username/full_name. Fine — but note: `UserResponse` lacks `username` and `full_name`, so `list_users` responses won't include them, and `get_user`/`update_user` won't return them. Not a defect.\n\nNow let me finalize. I have 4 comments. Let me also reconsider whether to include the search-wildcard one. Given \"favor precision over recall\", it's a genuine functional quirk, low value but real. I'll include it as low.\n\nActually, let me also reconsider the `update_user` optional-body design: `user_update: UserUpdateRequest | None = None` with a default before `db` — FastAPI works. OK.\n\nOne more potential issue: In `update_user`, since `user_update` is optional, a PUT with no body returns 200 and no changes — silent no-op. Minor API design issue; skip.\n\nLet me write the comments now. I'll batch them in one code_comment call.\n\nLine targets (existing_code snippets):\n\n1. Email race:\n```\n        existing = await db.execute(select(User).where(User.email == email))\n        if existing.scalar_one_or_none():\n```\nActually the snippet should match file content. Let me use:\n\"        if email and email != user.email:\" — better to anchor at the block. Use two lines:\n```\n    if email and email != user.email:\n        existing = await db.execute(select(User).where(User.email == email))\n```\n\n2. Last-admin race:\n```\n        if (admin_count.scalar() or 0) \u003c= 1:\n            raise HTTPException(\n                status_code=status.HTTP_400_BAD_REQUEST,\n                detail=\"Cannot delete the last admin user\",\n            )\n```\n\n3. update_user role/is_active bypass:\n```\n    if role is not None:\n        user.role = role\n```\n\n4. search wildcard:\n```\n        search_pattern = f\"%{search}%\"\n```\n\nLet me write content for each.",
+      "category": "maintainability",
+      "severity": "low"
+    },
+    {
+      "path": "opendata/api/users.py",
+      "content": "The search term is embedded into an `ilike` pattern without escaping `%` and `_`, so those characters act as SQL LIKE wildcards rather than literal text. For example, searching `100%` matches every value starting with `100`, returning unintended results. Escape user-supplied wildcards (or use the column's `contains()`/`startswith()` helper) so the search matches literal input.",
+      "suggestion_code": "        escaped = search.replace(\"\\\\\", \"\\\\\\\\\").replace(\"%\", \"\\\\%\").replace(\"_\", \"\\\\_\")\n        search_pattern = f\"%{escaped}%\"",
+      "existing_code": "        search_pattern = f\"%{search}%\"",
+      "start_line": 50,
+      "end_line": 50,
+      "thinking": "UserResponse doesn't expose hashed_password or username/full_name. Fine — but note: `UserResponse` lacks `username` and `full_name`, so `list_users` responses won't include them, and `get_user`/`update_user` won't return them. Not a defect.\n\nNow let me finalize. I have 4 comments. Let me also reconsider whether to include the search-wildcard one. Given \"favor precision over recall\", it's a genuine functional quirk, low value but real. I'll include it as low.\n\nActually, let me also reconsider the `update_user` optional-body design: `user_update: UserUpdateRequest | None = None` with a default before `db` — FastAPI works. OK.\n\nOne more potential issue: In `update_user`, since `user_update` is optional, a PUT with no body returns 200 and no changes — silent no-op. Minor API design issue; skip.\n\nLet me write the comments now. I'll batch them in one code_comment call.\n\nLine targets (existing_code snippets):\n\n1. Email race:\n```\n        existing = await db.execute(select(User).where(User.email == email))\n        if existing.scalar_one_or_none():\n```\nActually the snippet should match file content. Let me use:\n\"        if email and email != user.email:\" — better to anchor at the block. Use two lines:\n```\n    if email and email != user.email:\n        existing = await db.execute(select(User).where(User.email == email))\n```\n\n2. Last-admin race:\n```\n        if (admin_count.scalar() or 0) \u003c= 1:\n            raise HTTPException(\n                status_code=status.HTTP_400_BAD_REQUEST,\n                detail=\"Cannot delete the last admin user\",\n            )\n```\n\n3. update_user role/is_active bypass:\n```\n    if role is not None:\n        user.role = role\n```\n\n4. search wildcard:\n```\n        search_pattern = f\"%{search}%\"\n```\n\nLet me write content for each.",
+      "category": "bug",
+      "severity": "low"
+    },
+    {
+      "path": "opendata/api/users.py",
+      "content": "Check-then-act race on the email uniqueness check. The endpoint runs on an async event loop and `User.email` has `unique=True` in the model, so a concurrent request can commit the same email between this SELECT and the later `db.commit()`. The losing commit then raises an unhandled `IntegrityError`, surfacing as a 500. Prefer relying on the DB unique constraint and catching `IntegrityError` to return a 400, or serialize the check with a row lock (`SELECT ... FOR UPDATE`) so it is atomic.",
+      "suggestion_code": "    if email and email != user.email:\n        existing = await db.execute(select(User).where(User.email == email))\n        if existing.scalar_one_or_none():\n            raise HTTPException(\n                status_code=status.HTTP_400_BAD_REQUEST,\n                detail=\"Email already registered\",\n            )\n        user.email = email\n    try:\n        await db.commit()\n    except IntegrityError:\n        await db.rollback()\n        raise HTTPException(\n            status_code=status.HTTP_400_BAD_REQUEST,\n            detail=\"Email already registered\",\n        ) from None",
+      "existing_code": "    if email and email != user.email:\n        existing = await db.execute(select(User).where(User.email == email))",
+      "start_line": 135,
+      "end_line": 136,
+      "thinking": "UserResponse doesn't expose hashed_password or username/full_name. Fine — but note: `UserResponse` lacks `username` and `full_name`, so `list_users` responses won't include them, and `get_user`/`update_user` won't return them. Not a defect.\n\nNow let me finalize. I have 4 comments. Let me also reconsider whether to include the search-wildcard one. Given \"favor precision over recall\", it's a genuine functional quirk, low value but real. I'll include it as low.\n\nActually, let me also reconsider the `update_user` optional-body design: `user_update: UserUpdateRequest | None = None` with a default before `db` — FastAPI works. OK.\n\nOne more potential issue: In `update_user`, since `user_update` is optional, a PUT with no body returns 200 and no changes — silent no-op. Minor API design issue; skip.\n\nLet me write the comments now. I'll batch them in one code_comment call.\n\nLine targets (existing_code snippets):\n\n1. Email race:\n```\n        existing = await db.execute(select(User).where(User.email == email))\n        if existing.scalar_one_or_none():\n```\nActually the snippet should match file content. Let me use:\n\"        if email and email != user.email:\" — better to anchor at the block. Use two lines:\n```\n    if email and email != user.email:\n        existing = await db.execute(select(User).where(User.email == email))\n```\n\n2. Last-admin race:\n```\n        if (admin_count.scalar() or 0) \u003c= 1:\n            raise HTTPException(\n                status_code=status.HTTP_400_BAD_REQUEST,\n                detail=\"Cannot delete the last admin user\",\n            )\n```\n\n3. update_user role/is_active bypass:\n```\n    if role is not None:\n        user.role = role\n```\n\n4. search wildcard:\n```\n        search_pattern = f\"%{search}%\"\n```\n\nLet me write content for each.",
+      "category": "bug",
+      "severity": "medium"
+    },
+    {
+      "path": "opendata/api/users.py",
+      "content": "The last-admin guard is not race-safe: two concurrent admin-deletion requests can both read `admin_count \u003e 1` (each deleting a different admin) and both succeed, leaving zero admins. No row lock is taken, so the check-then-delete is not serialized. Consider locking the admin rows (`SELECT ... FOR UPDATE`) or re-checking the admin count within the same transaction right before the delete.",
+      "existing_code": "        if (admin_count.scalar() or 0) \u003c= 1:\n            raise HTTPException(\n                status_code=status.HTTP_400_BAD_REQUEST,\n                detail=\"Cannot delete the last admin user\",\n            )",
+      "start_line": 189,
+      "end_line": 193,
+      "thinking": "UserResponse doesn't expose hashed_password or username/full_name. Fine — but note: `UserResponse` lacks `username` and `full_name`, so `list_users` responses won't include them, and `get_user`/`update_user` won't return them. Not a defect.\n\nNow let me finalize. I have 4 comments. Let me also reconsider whether to include the search-wildcard one. Given \"favor precision over recall\", it's a genuine functional quirk, low value but real. I'll include it as low.\n\nActually, let me also reconsider the `update_user` optional-body design: `user_update: UserUpdateRequest | None = None` with a default before `db` — FastAPI works. OK.\n\nOne more potential issue: In `update_user`, since `user_update` is optional, a PUT with no body returns 200 and no changes — silent no-op. Minor API design issue; skip.\n\nLet me write the comments now. I'll batch them in one code_comment call.\n\nLine targets (existing_code snippets):\n\n1. Email race:\n```\n        existing = await db.execute(select(User).where(User.email == email))\n        if existing.scalar_one_or_none():\n```\nActually the snippet should match file content. Let me use:\n\"        if email and email != user.email:\" — better to anchor at the block. Use two lines:\n```\n    if email and email != user.email:\n        existing = await db.execute(select(User).where(User.email == email))\n```\n\n2. Last-admin race:\n```\n        if (admin_count.scalar() or 0) \u003c= 1:\n            raise HTTPException(\n                status_code=status.HTTP_400_BAD_REQUEST,\n                detail=\"Cannot delete the last admin user\",\n            )\n```\n\n3. update_user role/is_active bypass:\n```\n    if role is not None:\n        user.role = role\n```\n\n4. search wildcard:\n```\n        search_pattern = f\"%{search}%\"\n```\n\nLet me write content for each.",
+      "category": "bug",
+      "severity": "medium"
+    }
+  ],
+  "session_id": "f43eadc3-65f8-4520-8066-4fd3b89e0ded"
+}

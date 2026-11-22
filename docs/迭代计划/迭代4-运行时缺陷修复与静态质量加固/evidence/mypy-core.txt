@@ -1,0 +1,8 @@
+opendata/pipeline/templates.py:110: note: (or run "mypy --install-types" to install all missing stub packages)
+opendata/pipeline/templates.py:110: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports
+opendata/data/providers/akshare/models/financial_indicator.py:126: error: Argument "indicator" to "FinancialIndicator" has incompatible type "Hashable"; expected "str"  [arg-type]
+opendata/pipeline/runtime_roles.py:96: error: Unsupported operand types for & ("frozenset[Literal['api', 'scheduler', 'worker', 'legacy', 'one_shot_submitter', 'one_shot_executor']]" and "frozenset[str]")  [operator]
+opendata/pipeline/runtime_roles.py:106: error: Unsupported operand types for & ("frozenset[Literal['api', 'scheduler', 'worker', 'legacy', 'one_shot_submitter', 'one_shot_executor']]" and "frozenset[str]")  [operator]
+opendata/services/data_acquisition.py:429: error: Incompatible types in assignment (expression has type "list[str]", variable has type "Index[str]")  [assignment]
+opendata/pipeline/reviewed_runtime.py:64: error: Incompatible types in assignment (expression has type "Lock", variable has type "LockType")  [assignment]
+Found 28 errors in 21 files (checked 216 source files)
