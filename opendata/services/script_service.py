@@ -5,7 +5,7 @@ import importlib
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from loguru import logger
 from sqlalchemy import func, select
@@ -132,15 +132,40 @@ class ScriptService:
         await self.db.refresh(script)
         return script
 
+    # Business fields an admin may change. Excludes the primary key, the unique
+    # script_id, audit timestamps, and ownership fields so a request cannot
+    # reassign identity/audit columns by passing arbitrary kwargs (P0-08).
+    UPDATABLE_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "script_name",
+            "category",
+            "sub_category",
+            "frequency",
+            "description",
+            "source",
+            "target_table",
+            "module_path",
+            "function_name",
+            "dependencies",
+            "estimated_duration",
+            "timeout",
+            "is_active",
+            "is_custom",
+        }
+    )
+
     async def update_script(self, script_id: str, **kwargs: Any) -> DataScript | None:  # noqa: ANN401
-        """Update an existing script."""
+        """Update an existing script with an explicit allowlist of fields."""
         script = await self.get_script(script_id)
         if not script:
             return None
 
         for key, value in kwargs.items():
-            if hasattr(script, key):
-                setattr(script, key, value)
+            if key not in self.UPDATABLE_FIELDS or not hasattr(script, key):
+                raise ValueError(f"field {key!r} is not updatable")
+            if key == "module_path" and value is not None:
+                _validate_script_module_path(value)
+            setattr(script, key, value)
 
         script.updated_at = datetime.now(timezone.utc)
         await self.db.commit()
