@@ -61,7 +61,7 @@ class ConnectionManager:
         async def _send(ws: WebSocket) -> None:
             try:
                 await asyncio.wait_for(ws.send_text(payload), timeout=_WS_SEND_TIMEOUT)
-            except Exception as e:  # noqa: PERF203  # 一条断开的连接不能中断其余广播
+            except Exception as e:  # 一条断开的连接不能中断其余广播
                 logger.debug(f"WebSocket send failed (stale connection): {e}")
                 stale.append(ws)
 
@@ -69,9 +69,9 @@ class ConnectionManager:
 
         if stale:
             async with self._lock:
-                stale_set = set(id(ws) for ws in stale)
+                stale_ids = {id(ws) for ws in stale}
                 self._connections = [
-                    c for c in self._connections if id(c) not in stale_set
+                    c for c in self._connections if id(c) not in stale_ids
                 ]
 
     @property
