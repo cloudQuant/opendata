@@ -891,7 +891,7 @@ class IntrinioBalanceSheetFetcher(_StandardizedFinancialFetcher):
     # opendata.data.models.intrinio_financials (verified on the gate interpreter).
     row_model = IntrinioBalanceSheet
     query_model = _BalanceQuery
-    tag_mapping = {
+    tag_mapping: ClassVar[dict[str, str]] = {
         "cashandequivalents": "cash_and_cash_equivalents",
         "shortterminvestments": "short_term_investments",
         "accountsreceivable": "accounts_receivables",
@@ -954,7 +954,7 @@ class IntrinioCashFlowStatementFetcher(_StandardizedFinancialFetcher):
     # contract_model('intrinio_cash_flow_statement') resolves to this class, in
     # opendata.data.models.intrinio_financials (verified on the gate interpreter).
     row_model = IntrinioCashFlowStatement
-    tag_mapping = {
+    tag_mapping: ClassVar[dict[str, str]] = {
         "netincome": "net_income",
         "increasedecreaseinoperatingcapital": "change_in_working_capital",
         "netcashfromoperatingactivities": "net_cash_from_operating_activities",
@@ -992,7 +992,7 @@ class IntrinioIncomeStatementFetcher(_StandardizedFinancialFetcher):
     # contract_model('intrinio_income_statement') resolves to this class, in
     # opendata.data.models.intrinio_financials (verified on the gate interpreter).
     row_model = IntrinioIncomeStatement
-    tag_mapping = {
+    tag_mapping: ClassVar[dict[str, str]] = {
         "operatingrevenue": "operating_revenue",
         "totalrevenue": "revenue",
         "operatingcostofrevenue": "operating_cost_of_revenue",
@@ -1050,7 +1050,7 @@ class IntrinioFinancialRatiosFetcher(_StandardizedFinancialFetcher):
     # contract_model('intrinio_financial_ratios') resolves to this class, in
     # opendata.data.models.intrinio_financials (verified on the gate interpreter).
     row_model = IntrinioFinancialRatios
-    tag_mapping = {
+    tag_mapping: ClassVar[dict[str, str]] = {
         "arturnover": "receivables_turnover",
         "apturnover": "payables_turnover",
         "invturnover": "inventory_turnover",
@@ -1097,7 +1097,7 @@ class IntrinioKeyMetricsFetcher(_StandardizedFinancialFetcher):
     # contract_model('intrinio_key_metrics') resolves to this class, in
     # opendata.data.models.intrinio_financials (verified on the gate interpreter).
     row_model = IntrinioKeyMetrics
-    tag_mapping = {
+    tag_mapping: ClassVar[dict[str, str]] = {
         "marketcap": "market_cap",
         "enterprisevalue": "enterprise_value",
         "evtorevenue": "ev_to_sales",
