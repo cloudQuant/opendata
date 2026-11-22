@@ -66,8 +66,10 @@ class TestCleanColumnNames:
         assert result == ["column"]
 
     def test_numeric_column(self):
+        # A digit-leading identifier is invalid SQL and would fail
+        # safe_column_name downstream, so it is prefixed to stay valid.
         result = clean_column_names([123])
-        assert result == ["123"]
+        assert result == ["c_123"]
 
 
 class TestFormatSize:
