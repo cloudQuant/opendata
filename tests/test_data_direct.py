@@ -41,7 +41,7 @@ async def _iface(db, name="di1", active=True):
     return iface
 
 
-async def _task_and_exec(db, eid, status=TaskStatus.COMPLETED, **kw):
+async def _task_and_exec(db, eid, status=TaskStatus.COMPLETED, operator_id=None, **kw):
     task = ScheduledTask(
         name="DT",
         user_id=1,
@@ -53,7 +53,13 @@ async def _task_and_exec(db, eid, status=TaskStatus.COMPLETED, **kw):
     db.add(task)
     await db.flush()
     e = TaskExecution(
-        execution_id=eid, task_id=task.id, script_id="ds", status=status, retry_count=0, **kw
+        execution_id=eid,
+        task_id=task.id,
+        script_id="ds",
+        status=status,
+        retry_count=0,
+        operator_id=operator_id,
+        **kw,
     )
     db.add(e)
     await db.commit()
@@ -104,7 +110,7 @@ class TestGetProgressDirect:
         from opendata.api.data import get_download_progress
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "ep1", TaskStatus.COMPLETED)
+        e = await _task_and_exec(test_db, "ep1", TaskStatus.COMPLETED, operator_id=user.id)
         result = await get_download_progress(execution_id=e.id, current_user=user, db=test_db)
         assert result.progress == 100.0
 
@@ -113,7 +119,7 @@ class TestGetProgressDirect:
         from opendata.api.data import get_download_progress
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "ep2", TaskStatus.RUNNING, start_time=datetime.utcnow())
+        e = await _task_and_exec(test_db, "ep2", TaskStatus.RUNNING, start_time=datetime.utcnow(), operator_id=user.id)
         result = await get_download_progress(execution_id=e.id, current_user=user, db=test_db)
         assert result.status == "running"
         assert result.progress > 0 or result.progress == 0  # may be 0 if very fast
@@ -123,7 +129,7 @@ class TestGetProgressDirect:
         from opendata.api.data import get_download_progress
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "ep3", TaskStatus.PENDING)
+        e = await _task_and_exec(test_db, "ep3", TaskStatus.PENDING, operator_id=user.id)
         result = await get_download_progress(execution_id=e.id, current_user=user, db=test_db)
         assert result.progress == 0.0
 
@@ -132,7 +138,7 @@ class TestGetProgressDirect:
         from opendata.api.data import get_download_progress
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "ep4", TaskStatus.FAILED, error_message="err")
+        e = await _task_and_exec(test_db, "ep4", TaskStatus.FAILED, error_message="err", operator_id=user.id)
         result = await get_download_progress(execution_id=e.id, current_user=user, db=test_db)
         assert result.progress == 0.0
         assert result.message == "err"
@@ -151,7 +157,7 @@ class TestGetProgressDirect:
         from opendata.api.data import get_download_progress
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "ep5", TaskStatus.RUNNING)
+        e = await _task_and_exec(test_db, "ep5", TaskStatus.RUNNING, operator_id=user.id)
         result = await get_download_progress(execution_id=e.id, current_user=user, db=test_db)
         assert result.status == "running"
 
@@ -162,7 +168,7 @@ class TestGetResultDirect:
         from opendata.api.data import get_download_result
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "er1", TaskStatus.COMPLETED, end_time=datetime.utcnow())
+        e = await _task_and_exec(test_db, "er1", TaskStatus.COMPLETED, end_time=datetime.utcnow(), operator_id=user.id)
         result = await get_download_result(execution_id=e.id, current_user=user, db=test_db)
         assert result.success is True
 
@@ -171,7 +177,7 @@ class TestGetResultDirect:
         from opendata.api.data import get_download_result
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "er2", TaskStatus.RUNNING)
+        e = await _task_and_exec(test_db, "er2", TaskStatus.RUNNING, operator_id=user.id)
         with pytest.raises(HTTPException) as exc:
             await get_download_result(execution_id=e.id, current_user=user, db=test_db)
         assert exc.value.status_code == 202
@@ -181,7 +187,7 @@ class TestGetResultDirect:
         from opendata.api.data import get_download_result
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "er3", TaskStatus.PENDING)
+        e = await _task_and_exec(test_db, "er3", TaskStatus.PENDING, operator_id=user.id)
         with pytest.raises(HTTPException) as exc:
             await get_download_result(execution_id=e.id, current_user=user, db=test_db)
         assert exc.value.status_code == 202
@@ -191,7 +197,7 @@ class TestGetResultDirect:
         from opendata.api.data import get_download_result
 
         user = await _user(test_db)
-        e = await _task_and_exec(test_db, "er4", TaskStatus.FAILED, error_message="fail")
+        e = await _task_and_exec(test_db, "er4", TaskStatus.FAILED, error_message="fail", operator_id=user.id)
         with pytest.raises(HTTPException) as exc:
             await get_download_result(execution_id=e.id, current_user=user, db=test_db)
         assert exc.value.status_code == 500
