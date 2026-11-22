@@ -257,6 +257,32 @@ class TestLogout:
         response = await test_client.post("/api/auth/logout")
         assert response.status_code in (401, 403)
 
+    @pytest.mark.asyncio
+    async def test_logout_revokes_refresh_token_when_supplied(self, test_client: AsyncClient):
+        """AC4-03: logout with a refresh token blacklists it too."""
+        reg = await test_client.post(
+            "/api/auth/register",
+            json={
+                "email": "logoutrefresh@example.com",
+                "password": "Password123!",
+                "password_confirm": "Password123!",
+            },
+        )
+        access = reg.json()["data"]["access_token"]
+        refresh = reg.json()["data"]["refresh_token"]
+        headers = {"Authorization": f"Bearer {access}"}
+
+        response = await test_client.post(
+            "/api/auth/logout", headers=headers, json={"refresh_token": refresh}
+        )
+        assert response.status_code == 200
+
+        # The revoked refresh token can no longer mint access tokens.
+        replay = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": refresh}
+        )
+        assert replay.status_code == 401
+
 
 class TestGetCurrentUser:
     """Test get current user endpoint."""

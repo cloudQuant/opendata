@@ -18,6 +18,7 @@ from opendata.api.schemas import (
     APIResponse,
     ErrorResponse,
     LoginRequest,
+    LogoutRequest,
     RefreshTokenRequest,
     RegisterRequest,
 )
@@ -297,16 +298,24 @@ async def refresh_token(
 async def logout(
     current_user: CurrentUser,
     credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer()),
+    body: LogoutRequest | None = None,
 ) -> APIResponse:
     """Logout current user.
 
-    Revokes the current access token so it cannot be reused.
+    Revokes the current access token so it cannot be reused. When the client
+    also presents its refresh token in the body, that is revoked too, closing
+    the whole session rather than leaving a long-lived refresh token valid.
     """
     token = credentials.credentials
     payload = decode_token(token)
     # Use token expiry for blacklist auto-cleanup
     expires_at = payload.get("exp") if payload else None
     token_blacklist.revoke(token, expires_at=expires_at)
+
+    if body and body.refresh_token:
+        refresh_payload = decode_token(body.refresh_token)
+        refresh_exp = refresh_payload.get("exp") if refresh_payload else None
+        token_blacklist.revoke(body.refresh_token, expires_at=refresh_exp)
 
     return APIResponse(
         success=True,
