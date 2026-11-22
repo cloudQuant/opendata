@@ -5,6 +5,7 @@ Provides password hashing, JWT token creation/verification, and permission check
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import uuid4
 
 import bcrypt
 import jwt
@@ -112,6 +113,11 @@ def create_refresh_token(
         {
             "exp": expire,
             "type": "refresh",
+            # Unique per issuance so rotation produces a distinct token: the
+            # blacklist hashes the whole token, so without jti rotating would
+            # yield an identical token and revoking the old one killed the new
+            # one too (P0-05).
+            "jti": uuid4().hex,
         }
     )
 

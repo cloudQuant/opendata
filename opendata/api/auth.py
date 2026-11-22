@@ -233,6 +233,16 @@ async def refresh_token(
             detail="Invalid refresh token",
         )
 
+    # A refresh token that was rotated (logout/previous refresh) must not be
+    # reusable. Without this check a leaked refresh token minted access tokens
+    # for its whole lifetime even after logout (P0-05).
+    if token_blacklist.is_revoked(request.refresh_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token has been revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     user_id = payload.get("sub")
     if user_id is None:
         raise HTTPException(
@@ -247,6 +257,11 @@ async def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
         )
+
+    # Rotate: revoke the presented refresh token so it cannot be replayed, then
+    # issue a fresh pair. Blacklist TTL follows the old token's own expiry.
+    old_exp = payload.get("exp")
+    token_blacklist.revoke(request.refresh_token, expires_at=old_exp)
 
     # Create new access token
     access_token = create_access_token(data={"sub": str(user.id), "email": user.email})

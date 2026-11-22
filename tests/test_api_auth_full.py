@@ -202,6 +202,39 @@ class TestRefreshToken:
         )
         assert response.status_code == 401
 
+    @pytest.mark.asyncio
+    async def test_refresh_rotates_and_revokes_old_token(self, test_client: AsyncClient):
+        """P0-05: a rotated refresh token cannot be replayed."""
+        reg_response = await test_client.post(
+            "/api/auth/register",
+            json={
+                "email": "rotate@example.com",
+                "password": "Password123!",
+                "password_confirm": "Password123!",
+            },
+        )
+        old_refresh = reg_response.json()["data"]["refresh_token"]
+
+        # First refresh succeeds and rotates.
+        first = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": old_refresh}
+        )
+        assert first.status_code == 200
+        new_refresh = first.json()["data"]["refresh_token"]
+        assert new_refresh != old_refresh
+
+        # Replaying the old (now revoked) refresh token is rejected.
+        replay = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": old_refresh}
+        )
+        assert replay.status_code == 401
+
+        # The new refresh token still works.
+        again = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": new_refresh}
+        )
+        assert again.status_code == 200
+
 
 class TestLogout:
     """Test logout endpoint."""
