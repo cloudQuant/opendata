@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opendata.api.dependencies import CurrentUser, get_db
@@ -90,7 +91,18 @@ async def _register_payload(request: RegisterRequest, db: AsyncSession) -> APIRe
     )
 
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # The pre-check above is a best-effort uniqueness probe; two concurrent
+        # registrations can both pass it before either commits, at which point the
+        # DB unique constraint on email/username rejects the loser. Surface that
+        # as 400 instead of an unhandled 500 (P0-11).
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email or username already registered",
+        ) from None
     await db.refresh(user)
 
     # Create tokens
