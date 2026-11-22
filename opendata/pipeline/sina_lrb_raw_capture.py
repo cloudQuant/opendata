@@ -34,7 +34,7 @@ import stat
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol, TypeGuard
+from typing import TYPE_CHECKING, ClassVar, Literal, Protocol, TypeGuard
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -162,7 +162,7 @@ class CaptureReceiptSigner(Protocol):
 class SinaLrbRawCaptureError(ValueError):
     """Stable, source-value-free error raised by the raw capture boundary."""
 
-    _MESSAGES: dict[str, str] = {
+    _MESSAGES: ClassVar[dict[str, str]] = {
         "authorization_denied": "Sina LRB raw capture authorization is unavailable.",
         "invalid_request": "Sina LRB raw capture request is invalid.",
         "invalid_capture": "Sina LRB process result is invalid.",

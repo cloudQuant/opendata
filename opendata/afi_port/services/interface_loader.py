@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from sqlalchemy import delete, select
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 class AkshareInterfaceLoader:
     """Explicit bootstrap loader for akshare interface metadata."""
 
-    CATEGORY_MAPPING = {
+    CATEGORY_MAPPING: ClassVar[dict[str, str]] = {
         "stock": "股票数据",
         "fund": "基金数据",
         "futures": "期货数据",
