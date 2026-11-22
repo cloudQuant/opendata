@@ -163,6 +163,33 @@ class TestUpdateUserDirect:
         assert exc.value.status_code == 400
 
     @pytest.mark.asyncio
+    async def test_update_user_integrity_race_returns_400(self, test_db):
+        """P0-11: a unique-constraint race at commit maps to 400, not 500."""
+        from sqlalchemy.exc import IntegrityError
+
+        from opendata.api.schemas import UserUpdateRequest
+        from opendata.api.users import update_user
+
+        admin = await _make_admin(test_db)
+        user = await _make_user(test_db, email="racer@test.com", username="racer")
+        req = UserUpdateRequest(email="winner@test.com")
+
+        real_commit = test_db.commit
+
+        async def flaky_commit():
+            raise IntegrityError("UPDATE", {}, Exception("duplicate key"))
+
+        test_db.commit = flaky_commit  # type: ignore[method-assign]
+        try:
+            with pytest.raises(HTTPException) as exc:
+                await update_user(
+                    user_id=user.id, current_admin=admin, user_update=req, db=test_db
+                )
+        finally:
+            test_db.commit = real_commit  # type: ignore[method-assign]
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
     async def test_update_user_not_found(self, test_db):
         from opendata.api.schemas import UserUpdateRequest
         from opendata.api.users import update_user

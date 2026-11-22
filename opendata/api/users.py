@@ -6,6 +6,7 @@ Provides endpoints for managing users (admin functions).
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opendata.api.dependencies import CurrentAdmin, get_db
@@ -151,7 +152,16 @@ async def update_user(
     if is_verified is not None:
         user.is_verified = is_verified
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Concurrent updates can win the email-uniqueness race after the
+        # pre-check above; return 400 instead of an unhandled 500 (P0-11).
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered",
+        ) from None
     await db.refresh(user)
 
     return UserResponse.model_validate(user)
