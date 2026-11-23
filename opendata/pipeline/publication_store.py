@@ -2052,8 +2052,13 @@ def _begin_coverage_read_transaction(connection: Connection) -> RootTransaction:
 
     if dialect_name in {"mysql", "postgresql"}:
         try:
-            connection.execution_options(isolation_level="REPEATABLE READ")
-            return connection.begin()
+            # execution_options() returns a NEW Connection sharing the DBAPI
+            # connection; the isolation level only takes effect on that
+            # returned object, so the transaction must be started on it.
+            isolated = connection.execution_options(
+                isolation_level="REPEATABLE READ"
+            )
+            return isolated.begin()
         except Exception as exc:
             raise CoverageSnapshotConsistencyError(
                 f"{dialect_name} could not establish REPEATABLE READ isolation"
