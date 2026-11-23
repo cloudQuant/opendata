@@ -197,6 +197,52 @@ async def trigger_download(
     )
 
 
+@router.post("/download/{execution_id}/cancel")
+async def cancel_download(
+    execution_id: int,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+) -> APIResponse:
+    """Cancel an in-flight manual download.
+
+    Performs a real cooperative cancellation: the tracked asyncio task is
+    cancelled and awaited, and the execution is persisted as CANCELLED by the
+    acquisition layer instead of completing as a phantom success (AC4-32).
+    """
+    result = await db.execute(
+        select(TaskExecution).where(TaskExecution.id == execution_id)
+    )
+    execution = result.scalar_one_or_none()
+    if execution is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Execution not found",
+        )
+    _assert_can_access_execution(execution, current_user)
+
+    task = _DOWNLOAD_TASKS.get(execution_id)
+    if task is None or task.done():
+        return APIResponse(
+            success=True,
+            message="No active download task to cancel",
+            data={"execution_id": execution_id, "status": execution.status.value},
+        )
+
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        # execute_download persists CANCELLED before re-raising.
+        pass
+
+    return APIResponse(
+        success=True,
+        message="Download cancelled",
+        data={"execution_id": execution_id, "status": TaskStatus.CANCELLED.value},
+    )
+
+
+
 @router.get(
     "/download/{execution_id}/status",
 )
