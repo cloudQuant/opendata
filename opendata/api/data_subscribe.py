@@ -176,7 +176,12 @@ async def data_subscribe(ws: WebSocket) -> None:
         await _receive_loop(ws, session)
     finally:
         writer.cancel()
-        session.queue.put_nowait(None)
+        # Wake the writer if it is parked on an empty queue; if the bounded
+        # queue is already full a QueueFull must not abort unregister/cleanup.
+        try:
+            session.queue.put_nowait(None)
+        except asyncio.QueueFull:
+            logger.debug("shutdown sentinel skipped: outbound queue full")
         await hub.unregister(subscriber)
         logger.debug(f"data subscription closed, subscribers={hub.subscriber_count}")
 
