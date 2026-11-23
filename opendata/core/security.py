@@ -4,6 +4,7 @@ Provides password hashing, JWT token creation/verification, and permission check
 """
 
 from datetime import datetime, timedelta, timezone
+from time import time
 from typing import Any
 from uuid import uuid4
 
@@ -77,7 +78,7 @@ def create_access_token(
     to_encode.update(
         {
             "exp": expire,
-            "iat": datetime.now(timezone.utc),
+            "iat": time(),
             "type": "access",
         }
     )
@@ -113,7 +114,7 @@ def create_refresh_token(
     to_encode.update(
         {
             "exp": expire,
-            "iat": datetime.now(timezone.utc),
+            "iat": time(),
             "type": "refresh",
             # Unique per issuance so rotation produces a distinct token: the
             # blacklist hashes the whole token, so without jti rotating would
@@ -196,6 +197,7 @@ def token_predates_password_change(
     changed = password_changed_at
     if changed.tzinfo is None:
         changed = changed.replace(tzinfo=timezone.utc)
+    # iat is an epoch value (integer or fractional seconds per RFC 7519).
     return float(iat) < changed.timestamp()
 
 
