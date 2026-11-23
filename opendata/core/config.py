@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     mysql_host: str = Field(default="localhost", description="MySQL host")
     mysql_port: int = Field(default=3306, description="MySQL port")
     mysql_user: str = Field(default="root", description="MySQL user")
-    mysql_password: str = Field(default="", description="MySQL password")
+    mysql_password: str = Field(default="", repr=False, exclude=True, description="MySQL password")
     mysql_database: str = Field(
         default="opendata", description="Main database name for opendata business tables"
     )
@@ -65,7 +65,9 @@ class Settings(BaseSettings):
     data_mysql_host: str = Field(default="localhost", description="Data MySQL host")
     data_mysql_port: int = Field(default=3306, description="Data MySQL port")
     data_mysql_user: str = Field(default="root", description="Data MySQL user")
-    data_mysql_password: str = Field(default="", description="Data MySQL password")
+    data_mysql_password: str = Field(
+        default="", repr=False, exclude=True, description="Data MySQL password"
+    )
     data_mysql_database: str = Field(
         default="opendata_data", description="Data warehouse database name"
     )
@@ -158,6 +160,13 @@ class Settings(BaseSettings):
     # Authentication Settings
     secret_key: str = Field(
         default=DEFAULT_SECRET_KEY,
+        # Run the production guard on the default too: without validate_default the
+        # after-validator is skipped when no SECRET_KEY is supplied, so the shipped
+        # DEFAULT_SECRET_KEY would be accepted in production (P0-01).
+        validate_default=True,
+        # Never render the signing key in repr(settings)/model dumps/logs.
+        repr=False,
+        exclude=True,
         description="JWT secret key",
     )
     access_token_expire_minutes: int = Field(
@@ -168,11 +177,22 @@ class Settings(BaseSettings):
     )
     algorithm: str = Field(default="HS256", description="JWT algorithm")
 
+    # Bootstrap admin credential. Read through pydantic-settings so a value in
+    # ``.env`` works (os.getenv cannot see env_file values). Used by init_db.
+    admin_default_password: str | None = Field(
+        default=None,
+        repr=False,
+        exclude=True,
+        description="ADMIN_DEFAULT_PASSWORD: bootstrap admin password; fail-closed if unset",
+    )
+
     # Email Settings
     smtp_host: str | None = Field(default=None, description="SMTP server host")
     smtp_port: int = Field(default=587, description="SMTP server port")
     smtp_user: str | None = Field(default=None, description="SMTP username")
-    smtp_password: str | None = Field(default=None, description="SMTP password")
+    smtp_password: str | None = Field(
+        default=None, repr=False, exclude=True, description="SMTP password"
+    )
     emails_from_email: str | None = Field(default=None, description="From email address")
     emails_from_name: str = Field(default="opendata", description="From email name")
     key_health_notification_emails: list[str] = Field(
@@ -231,7 +251,10 @@ class Settings(BaseSettings):
     # unset disables fred routing (R2: implemented first, verified when the
     # key is provided).
     fred_api_key: str | None = Field(
-        default=None, description="FRED_API_KEY: FRED web service key; unset disables fred"
+        default=None,
+        repr=False,
+        exclude=True,
+        description="FRED_API_KEY: FRED web service key; unset disables fred",
     )
     fuyao_api_key_expires_at: date | None = Field(
         default=None,
@@ -292,6 +315,8 @@ class Settings(BaseSettings):
     # Consumer API keys (design §10.3, FR-19)
     api_key_pepper: str | None = Field(
         default=None,
+        repr=False,
+        exclude=True,
         description=(
             "API_KEY_PEPPER: additional secret mixed into the api_keys "
             "hash; falls back to SECRET_KEY when unset"
@@ -431,9 +456,17 @@ class Settings(BaseSettings):
     @field_validator("secret_key", mode="after")
     @classmethod
     def validate_secret_key(cls, v: str, info: ValidationInfo) -> str:
-        """Warn or reject default secret key based on environment."""
+        """Reject empty/default signing keys in production.
+
+        Reads the already-validated ``app_env`` field instead of ``os.getenv``:
+        pydantic-settings loads ``.env`` without exporting into ``os.environ``,
+        so an ``APP_ENV=production`` supplied only via ``.env`` was previously
+        ignored and the shipped DEFAULT_SECRET_KEY was accepted (P0-01).
+        """
+        if not v or not v.strip():
+            raise ValueError("SECRET_KEY must not be empty")
         if v == DEFAULT_SECRET_KEY:
-            env = os.getenv("APP_ENV", "development")
+            env = info.data.get("app_env", "development")
             if env == "production":
                 raise ValueError(
                     "SECURITY ERROR: Default secret key detected in production! "

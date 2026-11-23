@@ -7,7 +7,7 @@ import asyncio
 from datetime import datetime, timezone
 
 from loguru import logger
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from opendata.models.task import ScheduledTask, TaskExecution, TaskStatus
 
@@ -24,9 +24,23 @@ class RetryService:
     # Maximum delay between retries (in seconds)
     MAX_RETRY_DELAY = 3600  # 1 hour
 
-    def __init__(self, db: AsyncSession) -> None:
-        """绑定异步数据库会话并初始化重试队列."""
+    def __init__(
+        self,
+        db: AsyncSession,
+        session_factory: async_sessionmaker | None = None,
+    ) -> None:
+        """绑定异步数据库会话并初始化重试队列.
+
+        Args:
+            db: Session used for in-request calls (e.g. should_retry).
+            session_factory: Optional factory for background retry tasks. Fire-
+                and-forget retries must not share one AsyncSession across
+                concurrent coroutines (SQLAlchemy sessions are not coroutine-
+                safe); when provided, each scheduled retry opens its own
+                session. When ``None`` the legacy shared session is used.
+        """
         self.db = db
+        self._session_factory = session_factory
         self._retry_queue: dict[str, asyncio.Task] = {}
 
     async def should_retry(self, execution: TaskExecution, task: ScheduledTask) -> bool:
@@ -90,7 +104,15 @@ class RetryService:
         # Schedule retry with delay
         async def _do_retry() -> None:
             await asyncio.sleep(delay)
-            await self.execute_retry(execution, task, retry_count)
+            if self._session_factory is not None:
+                # Dedicated session per background task: concurrent retries must
+                # not interleave commits on one shared AsyncSession.
+                async with self._session_factory() as retry_session:
+                    await self.execute_retry(
+                        execution, task, retry_count, session=retry_session
+                    )
+            else:
+                await self.execute_retry(execution, task, retry_count)
 
         # Store the retry task
         task_handle = asyncio.create_task(_do_retry())
@@ -99,7 +121,11 @@ class RetryService:
         return True
 
     async def execute_retry(
-        self, original_execution: TaskExecution, task: ScheduledTask, retry_count: int
+        self,
+        original_execution: TaskExecution,
+        task: ScheduledTask,
+        retry_count: int,
+        session: AsyncSession | None = None,
     ) -> bool:
         """Execute a retry attempt.
 
@@ -107,10 +133,13 @@ class RetryService:
             original_execution: The original failed execution
             task: The scheduled task
             retry_count: The retry attempt number
+            session: Session to use; background retries pass their own dedicated
+                session so concurrent retries never share one AsyncSession.
 
         Returns:
             True if retry succeeded, False otherwise
         """
+        db = session if session is not None else self.db
         logger.info(
             f"Executing retry {retry_count} for task {task.id}, "
             f"original execution: {original_execution.execution_id}"
@@ -125,7 +154,7 @@ class RetryService:
             # Create new execution record for retry
             from opendata.services.execution_service import ExecutionService
 
-            execution_service = ExecutionService(self.db)
+            execution_service = ExecutionService(db)
 
             new_execution = await execution_service.create_execution(
                 task_id=task.id,
@@ -137,12 +166,12 @@ class RetryService:
 
             # Set retry count
             new_execution.retry_count = retry_count
-            await self.db.commit()
+            await db.commit()
 
             # Execute the task
             from opendata.services.data_service import DataService
 
-            data_service = DataService(self.db)
+            data_service = DataService(db)
 
             start_time = datetime.now(timezone.utc)
             await execution_service.update_execution(
@@ -157,6 +186,15 @@ class RetryService:
                     task.parameters or {},
                     task.timeout,
                 )
+
+                # execute_script never raises on script failure; it returns a
+                # dict with success=False. Without this check a failed retry was
+                # persisted as COMPLETED (rows_after=0) and the retry chain broke
+                # because should_retry only acts on FAILED (P0-04).
+                if not result.get("success"):
+                    raise RuntimeError(
+                        result.get("error") or "script execution reported failure"
+                    )
 
                 end_time = datetime.now(timezone.utc)
 
@@ -175,7 +213,7 @@ class RetryService:
 
                 # Update task last execution time
                 task.last_execution_at = end_time
-                await self.db.commit()
+                await db.commit()
 
                 return True
 

@@ -202,6 +202,39 @@ class TestRefreshToken:
         )
         assert response.status_code == 401
 
+    @pytest.mark.asyncio
+    async def test_refresh_rotates_and_revokes_old_token(self, test_client: AsyncClient):
+        """P0-05: a rotated refresh token cannot be replayed."""
+        reg_response = await test_client.post(
+            "/api/auth/register",
+            json={
+                "email": "rotate@example.com",
+                "password": "Password123!",
+                "password_confirm": "Password123!",
+            },
+        )
+        old_refresh = reg_response.json()["data"]["refresh_token"]
+
+        # First refresh succeeds and rotates.
+        first = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": old_refresh}
+        )
+        assert first.status_code == 200
+        new_refresh = first.json()["data"]["refresh_token"]
+        assert new_refresh != old_refresh
+
+        # Replaying the old (now revoked) refresh token is rejected.
+        replay = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": old_refresh}
+        )
+        assert replay.status_code == 401
+
+        # The new refresh token still works.
+        again = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": new_refresh}
+        )
+        assert again.status_code == 200
+
 
 class TestLogout:
     """Test logout endpoint."""
@@ -224,6 +257,32 @@ class TestLogout:
         response = await test_client.post("/api/auth/logout")
         assert response.status_code in (401, 403)
 
+    @pytest.mark.asyncio
+    async def test_logout_revokes_refresh_token_when_supplied(self, test_client: AsyncClient):
+        """AC4-03: logout with a refresh token blacklists it too."""
+        reg = await test_client.post(
+            "/api/auth/register",
+            json={
+                "email": "logoutrefresh@example.com",
+                "password": "Password123!",
+                "password_confirm": "Password123!",
+            },
+        )
+        access = reg.json()["data"]["access_token"]
+        refresh = reg.json()["data"]["refresh_token"]
+        headers = {"Authorization": f"Bearer {access}"}
+
+        response = await test_client.post(
+            "/api/auth/logout", headers=headers, json={"refresh_token": refresh}
+        )
+        assert response.status_code == 200
+
+        # The revoked refresh token can no longer mint access tokens.
+        replay = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": refresh}
+        )
+        assert replay.status_code == 401
+
 
 class TestGetCurrentUser:
     """Test get current user endpoint."""
@@ -244,3 +303,54 @@ class TestGetCurrentUser:
         """Test getting current user without auth."""
         response = await test_client.get("/api/auth/me")
         assert response.status_code == 401
+
+
+class TestPasswordChangeInvalidation:
+    """AC4-03: changing the password invalidates previously issued tokens."""
+
+    @pytest.mark.asyncio
+    async def test_old_tokens_fail_after_password_change(self, test_client: AsyncClient):
+        email = "pwchange@example.com"
+        old_pw = "Password123!"
+        new_pw = "BrandNewPass456!"
+
+        reg = await test_client.post(
+            "/api/auth/register",
+            json={"email": email, "password": old_pw, "password_confirm": old_pw},
+        )
+        tokens = reg.json()["data"]
+        old_access = tokens["access_token"]
+        old_refresh = tokens["refresh_token"]
+        auth = {"Authorization": f"Bearer {old_access}"}
+
+        # Sanity: the access token works before the change.
+        ok = await test_client.get("/api/auth/me", headers=auth)
+        assert ok.status_code == 200
+
+        changed = await test_client.post(
+            "/api/auth/change-password",
+            headers=auth,
+            json={"old_password": old_pw, "new_password": new_pw},
+        )
+        assert changed.status_code == 200
+
+        # The old access token is now rejected.
+        after = await test_client.get("/api/auth/me", headers=auth)
+        assert after.status_code == 401
+
+        # The old refresh token cannot mint new access tokens.
+        replay = await test_client.post(
+            "/api/auth/refresh", json={"refresh_token": old_refresh}
+        )
+        assert replay.status_code == 401
+
+        # The new password still authenticates.
+        relogin = await test_client.post(
+            "/api/auth/login", json={"email": email, "password": new_pw}
+        )
+        assert relogin.status_code == 200
+        new_access = relogin.json()["data"]["access_token"]
+        me = await test_client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {new_access}"}
+        )
+        assert me.status_code == 200

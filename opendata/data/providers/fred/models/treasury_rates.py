@@ -257,7 +257,7 @@ class TreasuryConstantMaturityFetcher(_FixedFredRateFetcher):
     query_model = TreasuryConstantMaturityQuery
     output_model = FredTreasuryConstantMaturity
     row_model: ClassVar[type[ContractModel]] = FredTreasuryConstantMaturity
-    series_by_maturity = {"3m": "DGS3MO", "2y": "DGS2"}
+    series_by_maturity: ClassVar[dict[str, str]] = {"3m": "DGS3MO", "2y": "DGS2"}
 
 
 class SelectedTreasuryBillFetcher(_FixedFredRateFetcher):
@@ -275,7 +275,7 @@ class SelectedTreasuryBillFetcher(_FixedFredRateFetcher):
     query_model = SelectedTreasuryBillQuery
     output_model = FredSelectedTreasuryBill
     row_model: ClassVar[type[ContractModel]] = FredSelectedTreasuryBill
-    series_by_maturity = {"3m": "DTB3", "6m": "DTB6"}
+    series_by_maturity: ClassVar[dict[str, str]] = {"3m": "DTB3", "6m": "DTB6"}
 
 
 class SelectedTreasuryConstantMaturityFetcher(_FixedFredRateFetcher):
@@ -293,7 +293,7 @@ class SelectedTreasuryConstantMaturityFetcher(_FixedFredRateFetcher):
     query_model = SelectedTreasuryConstantMaturityQuery
     output_model = FredSelectedTreasuryConstantMaturity
     row_model: ClassVar[type[ContractModel]] = FredSelectedTreasuryConstantMaturity
-    series_by_maturity = {
+    series_by_maturity: ClassVar[dict[str, str]] = {
         "10y": "DGS10",
         "5y": "DGS5",
         "1y": "DGS1",

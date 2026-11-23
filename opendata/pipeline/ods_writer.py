@@ -113,6 +113,11 @@ def plan_frame(
     """
     if not isinstance(batch_id, str) or len(batch_id) != _BATCH_ID_LENGTH:
         raise ValueError(f"invalid batch_id {batch_id!r}: expected a 36-character UUID string")
+    if not key:
+        # Fail closed: without business-key columns the generated
+        # ``ON DUPLICATE KEY UPDATE`` can never match a unique key, so every run
+        # would append duplicate rows (the legacy defect this writer replaces).
+        raise ValueError("business key must contain at least one column")
     for column in key:
         if column not in frame.columns:
             raise ValueError(f"business key column {column!r} is missing from the frame")

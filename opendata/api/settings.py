@@ -4,6 +4,7 @@ Database settings API endpoints.
 Provides endpoints for managing database connection configurations.
 """
 
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -23,15 +24,29 @@ router = APIRouter()
 def _update_env_file(env_path: Path | str, updates: dict[str, str]) -> None:
     """Update or create entries in a .env file.
 
-    Reads the existing file, replaces matching KEY=value lines,
-    appends new keys, and writes back atomically.
+    Reads the existing file, replaces matching KEY=value lines, appends new
+    keys, and writes back atomically (temp file + ``os.replace``) with 0600
+    permissions. Values are validated to reject newline/control-character
+    injection, which could otherwise append arbitrary ``KEY=value`` entries
+    or corrupt parsing (``#`` truncation) (P0-10).
     """
     path = Path(env_path)
+    env_key_pattern = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    for key, value in updates.items():
+        if not env_key_pattern.match(key):
+            raise ValueError(f"invalid environment variable name: {key!r}")
+        # A newline/CR lets a value inject extra KEY=value lines; other control
+        # characters make the file unparseable. Reject them outright.
+        if any(ch in value for ch in ("\n", "\r")) or any(
+            ord(ch) < 0x20 for ch in value
+        ):
+            raise ValueError(f"value for {key} contains illegal control characters")
+
     lines: list[str] = []
     updated_keys: set[str] = set()
 
     if path.exists():
-        lines = path.read_text().splitlines(keepends=True)
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
 
     new_lines: list[str] = []
     for line in lines:
@@ -49,7 +64,28 @@ def _update_env_file(env_path: Path | str, updates: dict[str, str]) -> None:
         if key not in updated_keys:
             new_lines.append(f"{key}={value}\n")
 
-    path.write_text("".join(new_lines))
+    # Atomic write: render to a temp file in the same directory, then rename so
+    # readers never observe a half-written .env, and restrict permissions.
+    import os
+    import tempfile
+
+    directory = path.parent if path.parent != Path("") else Path(".")
+    directory.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=".env.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+            tmp.write("".join(new_lines))
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+    except BaseException:
+        # Clean up the temp file on any failure before propagating.
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 class DatabaseConfigResponse(BaseModel):
@@ -130,6 +166,22 @@ async def get_warehouse_config(
     )
 
 
+def _sanitize_connection_error(exc: Exception, request: TestConnectionRequest) -> str:
+    """Build a diagnostic message that never carries the credential or URL.
+
+    Driver/SQLAlchemy errors can embed the full connection string (including
+    the plaintext password), so strip the password and any URL-like fragment
+    before returning text to the client (OCR settings.py:169).
+    """
+    text = str(exc)
+    password = getattr(request, "password", None)
+    if password:
+        text = text.replace(password, "***")
+    # Remove scheme://user:pass@... URL fragments if a driver echoes one.
+    text = re.sub(r"[a-zA-Z][\w+.-]*://[^\s'\"]+", "<connection-url>", text)
+    return f"数据库连接失败: {text}" if text else "数据库连接失败，请检查主机、端口、账号与密码"
+
+
 async def _test_connection_impl(request: TestConnectionRequest) -> TestConnectionResponse:
     """Shared implementation for database connection tests."""
     try:
@@ -164,11 +216,23 @@ async def _test_connection_impl(request: TestConnectionRequest) -> TestConnectio
         # aiomysql not available, try with SQLAlchemy
         try:
             from sqlalchemy import create_engine
+            from sqlalchemy.engine import URL
             from sqlalchemy.pool import QueuePool
 
+            # Build the URL via URL.create so reserved characters in the
+            # password/user/database are percent-encoded. A raw f-string would
+            # both fail parsing and leak the plaintext password inside the
+            # resulting ArgumentError message (OCR settings.py:169).
+            url = URL.create(
+                drivername="mysql+pymysql",
+                username=request.user,
+                password=request.password,
+                host=request.host,
+                port=request.port,
+                database=request.database,
+            )
             engine = create_engine(
-                f"mysql+pymysql://{request.user}:{request.password}@"
-                f"{request.host}:{request.port}/{request.database}",
+                url,
                 poolclass=QueuePool,
                 pool_size=1,
                 max_overflow=0,
@@ -182,16 +246,20 @@ async def _test_connection_impl(request: TestConnectionRequest) -> TestConnectio
                 message="数据库连接成功",
             )
 
-        except Exception as e:
+        except Exception as exc:
+            # Never echo the raw driver exception: SQLAlchemy URL errors can
+            # embed the full connection string, including the plaintext password.
+            logger.exception("Database connection test failed")
             return TestConnectionResponse(
                 success=False,
-                message=f"数据库连接失败: {e!s}",
+                message=_sanitize_connection_error(exc, request),
             )
 
-    except Exception as e:
+    except Exception as exc:
+        logger.exception("Database connection test failed")
         return TestConnectionResponse(
             success=False,
-            message=f"数据库连接失败: {e!s}",
+            message=_sanitize_connection_error(exc, request),
         )
 
 

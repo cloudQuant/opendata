@@ -58,6 +58,11 @@ def clean_column_names(columns: list[str] | Any) -> list[str]:  # noqa: ANN401
         # Ensure non-empty
         if not col_str:
             col_str = "column"
+        # A SQL identifier cannot start with a digit. akshare columns such as
+        # "5日均线" normalize to a digit-leading name ("5") and would then fail
+        # safe_column_name's ^[A-Za-z_] check and abort the whole download.
+        if col_str[0].isdigit():
+            col_str = f"c_{col_str}"
         cleaned.append(col_str)
     return cleaned
 

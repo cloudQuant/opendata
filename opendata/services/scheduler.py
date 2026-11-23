@@ -24,6 +24,44 @@ if TYPE_CHECKING:
     from opendata.services.scheduler_service import SchedulerService
 
 
+def validate_schedule_expression(schedule_type: ScheduleType, expression: str | None) -> None:
+    """Validate a schedule expression before the task is persisted.
+
+    Raising here keeps the DB from committing an active task that the
+    scheduler would later fail to register ("committed but never scheduled",
+    OCR tasks.py:262/390). Mirrors the trigger construction the scheduler
+    itself uses so the two cannot drift.
+    """
+    if not expression or not str(expression).strip():
+        raise ValueError("schedule_expression is required")
+    expression = str(expression).strip()
+
+    if schedule_type == ScheduleType.INTERVAL:
+        # Same rule set as TaskScheduler._parse_interval.
+        token = expression.lower()
+        suffix = token[-1]
+        number_part = token[:-1] if suffix in ("s", "m", "h", "d") else token
+        try:
+            value = int(number_part)
+        except ValueError as exc:
+            raise ValueError(f"invalid interval expression: {expression!r}") from exc
+        if value <= 0:
+            raise ValueError(f"interval must be positive: {expression!r}")
+        return
+
+    # All remaining schedule types ultimately become a cron trigger.
+    from apscheduler.triggers.cron import CronTrigger
+
+    cron_expression = expression
+    if schedule_type == ScheduleType.DAILY and ":" in expression:
+        hour, minute = expression.split(":")
+        cron_expression = f"{minute} {hour} * * *"
+    try:
+        CronTrigger.from_crontab(cron_expression)
+    except ValueError as exc:
+        raise ValueError(f"invalid {schedule_type.value} schedule: {expression!r}") from exc
+
+
 class TaskScheduler:
     """Service for managing scheduled task execution.
 

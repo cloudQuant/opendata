@@ -4,6 +4,8 @@ Configuration module tests.
 Tests for application settings and configuration.
 """
 
+import pytest
+
 
 class TestSettings:
     """Test application settings."""
@@ -114,3 +116,82 @@ class TestSecretGeneration:
         secret2 = secrets.token_urlsafe(32)
 
         assert secret1 != secret2
+
+
+class TestSecretKeyProductionGuard:
+    """P0-01 regressions: the default signing key must be rejected in production."""
+
+    def test_default_key_rejected_when_app_env_only_in_constructor(self, monkeypatch):
+        """``app_env=production`` via validated field (not os.environ) must reject default.
+
+        Reproduces the original bug: pydantic-settings loads ``.env`` without exporting
+        into ``os.environ``, so a validator reading ``os.getenv("APP_ENV")`` missed the
+        production flag and accepted DEFAULT_SECRET_KEY on the default path.
+        """
+        from pydantic import ValidationError
+
+        from opendata.core.config import Settings
+        from opendata.utils.constants import DEFAULT_SECRET_KEY
+
+        monkeypatch.delenv("APP_ENV", raising=False)
+        with pytest.raises(ValidationError, match="Default secret key detected in production"):
+            Settings(_env_file=None, app_env="production", secret_key=DEFAULT_SECRET_KEY)
+
+    def test_default_key_rejected_through_default_in_production(self, monkeypatch):
+        """With validate_default, omitting SECRET_KEY entirely still runs the guard."""
+        from pydantic import ValidationError
+
+        from opendata.core.config import Settings
+
+        monkeypatch.delenv("APP_ENV", raising=False)
+        with pytest.raises(ValidationError, match="Default secret key detected in production"):
+            Settings(_env_file=None, app_env="production")
+
+    def test_default_key_allowed_outside_production(self, monkeypatch):
+        from opendata.core.config import Settings
+        from opendata.utils.constants import DEFAULT_SECRET_KEY
+
+        monkeypatch.delenv("APP_ENV", raising=False)
+        settings = Settings(_env_file=None, app_env="development")
+        assert settings.secret_key == DEFAULT_SECRET_KEY
+
+    def test_empty_secret_rejected(self, monkeypatch):
+        from pydantic import ValidationError
+
+        from opendata.core.config import Settings
+
+        monkeypatch.delenv("APP_ENV", raising=False)
+        with pytest.raises(ValidationError, match="SECRET_KEY must not be empty"):
+            Settings(_env_file=None, app_env="production", secret_key="   ")
+
+    def test_secret_fields_never_rendered_in_repr_or_dump(self, monkeypatch):
+        """Credentials must not leak through repr(settings)/model_dump (OCR config.py:233)."""
+        from opendata.core.config import Settings
+
+        monkeypatch.delenv("APP_ENV", raising=False)
+        marker = "super-secret-value-123"
+        settings = Settings(
+            _env_file=None,
+            app_env="production",
+            secret_key=marker,
+            mysql_password=marker,
+            data_mysql_password=marker,
+            smtp_password=marker,
+            fred_api_key=marker,
+            api_key_pepper=marker,
+        )
+        rendered = repr(settings)
+        dumped = settings.model_dump()
+        for leaked in (rendered, str(dumped)):
+            assert marker not in leaked
+        # exclude=True removes them from the default dump entirely.
+        for field in (
+            "secret_key",
+            "mysql_password",
+            "data_mysql_password",
+            "smtp_password",
+            "fred_api_key",
+            "api_key_pepper",
+        ):
+            assert field not in dumped
+

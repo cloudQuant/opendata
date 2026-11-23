@@ -22,7 +22,7 @@ from opendata.core.database import get_db
 from opendata.models.data_script import DataScript
 from opendata.models.task import ScheduledTask, ScheduleType
 from opendata.models.user import User, UserRole
-from opendata.services.scheduler import task_scheduler
+from opendata.services.scheduler import task_scheduler, validate_schedule_expression
 
 router = APIRouter()
 
@@ -243,6 +243,17 @@ async def create_task(
             detail="Invalid schedule type",
         ) from None
 
+    # Validate the expression before persisting so an invalid cron/interval is
+    # rejected with 400 instead of leaving an active task the scheduler cannot
+    # register ("committed but never scheduled", OCR tasks.py:262).
+    try:
+        validate_schedule_expression(schedule_type, request.schedule_expression)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from None
+
     # Create task
     task = ScheduledTask(
         name=request.name,
@@ -383,6 +394,16 @@ async def update_task(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid schedule type",
+        ) from None
+
+    # Validate the (possibly changed) expression before commit so the old job is
+    # never removed for an active task whose new schedule cannot be registered.
+    try:
+        validate_schedule_expression(task.schedule_type, task.schedule_expression)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
         ) from None
 
     task.updated_at = datetime.now(timezone.utc)

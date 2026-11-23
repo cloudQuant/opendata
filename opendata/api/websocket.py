@@ -42,24 +42,37 @@ class ConnectionManager:
         logger.debug(f"WebSocket disconnected, total={len(self._connections)}")
 
     async def broadcast(self, message: dict[str, Any]) -> None:
-        """Send a JSON message to all connected clients."""
-        if not self._connections:
-            return
+        """Send a JSON message to all connected clients.
+
+        The connection list is snapshotted under the lock, but all network
+        sends happen outside it with a per-socket timeout. Holding the lock
+        across every awaited ``send_text`` made one slow/stuck client block
+        every other client (head-of-line blocking) and stall
+        connect/disconnect (OCR websocket.py:52).
+        """
+        async with self._lock:
+            if not self._connections:
+                return
+            targets = list(self._connections)
 
         payload = json.dumps(message, default=str)
         stale: list[WebSocket] = []
 
-        async with self._lock:
-            for ws in self._connections:
-                try:
-                    await ws.send_text(payload)
-                except Exception as e:  # noqa: PERF203  # 一条断开的连接不能中断其余广播
-                    logger.debug(f"WebSocket send failed (stale connection): {e}")
-                    stale.append(ws)
+        async def _send(ws: WebSocket) -> None:
+            try:
+                await asyncio.wait_for(ws.send_text(payload), timeout=_WS_SEND_TIMEOUT)
+            except Exception as e:  # 一条断开的连接不能中断其余广播
+                logger.debug(f"WebSocket send failed (stale connection): {e}")
+                stale.append(ws)
 
-            # Clean up broken connections
-            for ws in stale:
-                self._connections = [c for c in self._connections if c is not ws]
+        await asyncio.gather(*(_send(ws) for ws in targets))
+
+        if stale:
+            async with self._lock:
+                stale_ids = {id(ws) for ws in stale}
+                self._connections = [
+                    c for c in self._connections if id(c) not in stale_ids
+                ]
 
     @property
     def active_count(self) -> int:
@@ -69,6 +82,10 @@ class ConnectionManager:
 
 # Global singleton
 ws_manager = ConnectionManager()
+
+#: Per-client send budget during a broadcast so one blocked socket cannot
+#: hold back delivery to every other subscriber.
+_WS_SEND_TIMEOUT = 5.0
 
 
 # ---------------------------------------------------------------------------

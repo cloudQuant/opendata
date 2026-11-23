@@ -5,7 +5,7 @@ import importlib
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from loguru import logger
 from sqlalchemy import func, select
@@ -13,6 +13,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from opendata.data_fetch.configs import SCRIPT_CATEGORIES
 from opendata.models.data_script import DataScript, ScriptFrequency
+
+#: Only scripts under the managed collection package may be imported/executed.
+#: ``module_path`` is a free-text column writable through admin endpoints, so
+#: without this allowlist it is an arbitrary-import/RCE primitive (P0-08).
+ALLOWED_SCRIPT_MODULE_PREFIX = "opendata.data_fetch.scripts."
+#: Dotted-module identifier; rejects path separators, spaces and traversal.
+_MODULE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
+def _validate_script_module_path(module_path: str) -> None:
+    """Reject any module path outside the managed scripts namespace.
+
+    Raises:
+        ValueError: if the path is not a valid dotted name inside
+            ``opendata.data_fetch.scripts`` (covers absolute paths, ``..``
+            traversal, stdlib modules like ``os``, and core packages).
+    """
+    if not isinstance(module_path, str) or not module_path:
+        raise ValueError("module_path must be a non-empty dotted module name")
+    if not _MODULE_NAME_RE.match(module_path):
+        raise ValueError(f"module_path {module_path!r} is not a valid module name")
+    if not module_path.startswith(ALLOWED_SCRIPT_MODULE_PREFIX):
+        raise ValueError(
+            "module_path must live under the managed "
+            f"{ALLOWED_SCRIPT_MODULE_PREFIX!r} namespace"
+        )
+    # Defense in depth: even inside the prefix, no segment may be a traversal.
+    if any(segment in ("", ".", "..") for segment in module_path.split(".")):
+        raise ValueError(f"module_path {module_path!r} contains an invalid segment")
 
 
 class ScriptService:
@@ -103,15 +132,40 @@ class ScriptService:
         await self.db.refresh(script)
         return script
 
+    # Business fields an admin may change. Excludes the primary key, the unique
+    # script_id, audit timestamps, and ownership fields so a request cannot
+    # reassign identity/audit columns by passing arbitrary kwargs (P0-08).
+    UPDATABLE_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "script_name",
+            "category",
+            "sub_category",
+            "frequency",
+            "description",
+            "source",
+            "target_table",
+            "module_path",
+            "function_name",
+            "dependencies",
+            "estimated_duration",
+            "timeout",
+            "is_active",
+            "is_custom",
+        }
+    )
+
     async def update_script(self, script_id: str, **kwargs: Any) -> DataScript | None:  # noqa: ANN401
-        """Update an existing script."""
+        """Update an existing script with an explicit allowlist of fields."""
         script = await self.get_script(script_id)
         if not script:
             return None
 
         for key, value in kwargs.items():
-            if hasattr(script, key):
-                setattr(script, key, value)
+            if key not in self.UPDATABLE_FIELDS or not hasattr(script, key):
+                raise ValueError(f"field {key!r} is not updatable")
+            if key == "module_path" and value is not None:
+                _validate_script_module_path(value)
+            setattr(script, key, value)
 
         script.updated_at = datetime.now(timezone.utc)
         await self.db.commit()
@@ -202,6 +256,10 @@ class ScriptService:
             raise ValueError(f"Script has no module_path: {script_id}")
 
         try:
+            # P0-08: confine dynamic import to the managed scripts namespace so
+            # a compromised/typo'd module_path cannot import stdlib (e.g. "os")
+            # or core packages and invoke arbitrary callables.
+            _validate_script_module_path(script.module_path)
             module = importlib.import_module(script.module_path)
             func_name = script.function_name or "main"
             func = self._resolve_entrypoint(module, func_name)

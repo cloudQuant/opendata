@@ -69,3 +69,20 @@ class TestFormulaEscaping:
         # corrupt the value the API returns.
         assert serialize_for_json("=1+1") == "=1+1"
         assert serialize_for_json(decimal.Decimal("1.5")) == 1.5
+
+    def test_extreme_decimal_does_not_crash_json_serialization(self):
+        # AC4-34: out-of-range Decimals map to inf/nan, which are not valid
+        # JSON; they must fall back to the exact decimal string.
+        huge = decimal.Decimal("1") * (decimal.Decimal(10) ** 400)
+        serialized = serialize_for_json(huge)
+        assert isinstance(serialized, str)
+        assert serialized == str(huge)
+
+        nan = serialize_for_json(decimal.Decimal("NaN"))
+        assert isinstance(nan, str) and "NaN" in nan
+
+        # Subnormal underflow to finite 0.0 stays a valid JSON number.
+        tiny = decimal.Decimal("1") / (decimal.Decimal(10) ** 100000)
+        assert serialize_for_json(tiny) == 0.0
+        # Ordinary values keep the numeric float contract.
+        assert serialize_for_json(decimal.Decimal("3.14")) == 3.14

@@ -51,8 +51,13 @@ from opendata.data.request_summary import (
     RequestValue as RequestValue,
 )
 from opendata.data.request_summary import (
-    request_summary_sha256 as request_summary_sha256,
+    request_summary_sha256 as _request_summary_sha256,
 )
+
+# Re-export the digest helper under its public name for callers that import it
+# from this module. The aliased import avoids colliding with the same-named
+# Pydantic manifest field and capture parameter declared below (ruff F811).
+request_summary_sha256 = _request_summary_sha256
 
 RetentionClass: TypeAlias = Literal["unknown", "ephemeral", "restricted", "durable_candidate"]
 HistoryLimit: TypeAlias = Literal[

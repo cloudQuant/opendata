@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opendata.api.dependencies import CurrentUser, get_db
@@ -17,6 +18,7 @@ from opendata.api.schemas import (
     APIResponse,
     ErrorResponse,
     LoginRequest,
+    LogoutRequest,
     RefreshTokenRequest,
     RegisterRequest,
 )
@@ -26,6 +28,7 @@ from opendata.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
+    token_predates_password_change,
     verify_password,
     verify_token,
 )
@@ -90,7 +93,18 @@ async def _register_payload(request: RegisterRequest, db: AsyncSession) -> APIRe
     )
 
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # The pre-check above is a best-effort uniqueness probe; two concurrent
+        # registrations can both pass it before either commits, at which point the
+        # DB unique constraint on email/username rejects the loser. Surface that
+        # as 400 instead of an unhandled 500 (P0-11).
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email or username already registered",
+        ) from None
     await db.refresh(user)
 
     # Create tokens
@@ -233,6 +247,16 @@ async def refresh_token(
             detail="Invalid refresh token",
         )
 
+    # A refresh token that was rotated (logout/previous refresh) must not be
+    # reusable. Without this check a leaked refresh token minted access tokens
+    # for its whole lifetime even after logout (P0-05).
+    if token_blacklist.is_revoked(request.refresh_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token has been revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     user_id = payload.get("sub")
     if user_id is None:
         raise HTTPException(
@@ -247,6 +271,20 @@ async def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
         )
+
+    # A refresh token issued before the latest password change must not mint
+    # new access tokens (AC4-03 password-change invalidation).
+    if token_predates_password_change(payload, user.password_changed_at):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token invalidated by password change",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Rotate: revoke the presented refresh token so it cannot be replayed, then
+    # issue a fresh pair. Blacklist TTL follows the old token's own expiry.
+    old_exp = payload.get("exp")
+    token_blacklist.revoke(request.refresh_token, expires_at=old_exp)
 
     # Create new access token
     access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
@@ -270,16 +308,24 @@ async def refresh_token(
 async def logout(
     current_user: CurrentUser,
     credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer()),
+    body: LogoutRequest | None = None,
 ) -> APIResponse:
     """Logout current user.
 
-    Revokes the current access token so it cannot be reused.
+    Revokes the current access token so it cannot be reused. When the client
+    also presents its refresh token in the body, that is revoked too, closing
+    the whole session rather than leaving a long-lived refresh token valid.
     """
     token = credentials.credentials
     payload = decode_token(token)
     # Use token expiry for blacklist auto-cleanup
     expires_at = payload.get("exp") if payload else None
     token_blacklist.revoke(token, expires_at=expires_at)
+
+    if body and body.refresh_token:
+        refresh_payload = decode_token(body.refresh_token)
+        refresh_exp = refresh_payload.get("exp") if refresh_payload else None
+        token_blacklist.revoke(body.refresh_token, expires_at=refresh_exp)
 
     return APIResponse(
         success=True,

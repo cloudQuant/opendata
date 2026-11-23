@@ -66,11 +66,18 @@ _RUNS_KEPT = 20
 
 
 def _remember(run_id: str, entry: dict[str, Any]) -> None:
-    """Store one run entry, dropping the oldest beyond the kept window."""
+    """Store one run entry, dropping the oldest beyond the kept window.
+
+    Retention is by insertion order, not by sorting the random run ids:
+    ``sorted(_RUNS)`` evicted whichever random id happened to sort first,
+    so a brand-new run could be dropped while old ones stayed (OCR pipeline.py:71).
+    Dict preserves insertion order, so the first keys are the oldest.
+    """
     _RUNS[run_id] = entry
-    for stale in sorted(_RUNS)[:-_RUNS_KEPT]:
-        _RUNS.pop(stale, None)
-        _TASKS.pop(stale, None)
+    while len(_RUNS) > _RUNS_KEPT:
+        oldest_run_id = next(iter(_RUNS))
+        _RUNS.pop(oldest_run_id, None)
+        _TASKS.pop(oldest_run_id, None)
 
 
 async def _execute_run(run_id: str, **kwargs: Any) -> None:  # noqa: ANN401 - job parameters

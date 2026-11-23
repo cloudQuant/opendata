@@ -5,6 +5,7 @@ for JSON/CSV export and API responses.
 """
 
 import decimal
+import math
 from datetime import date, datetime
 from typing import Any
 
@@ -44,6 +45,15 @@ def escape_csv_formula(value: str) -> str:
 def serialize_for_json(value: Any) -> Any:  # noqa: ANN401
     """Serialize a value for JSON response (float for Decimal, isoformat for dates).
 
+    Note:
+        Decimal is returned as float to preserve the established numeric JSON
+        contract (clients/SDK expect a JSON number, not a string). Binary float
+        cannot represent every Decimal exactly, so very-high-precision values
+        may round. Out-of-range Decimals convert to inf/-inf/nan, which are not
+        valid JSON; those extreme values fall back to their exact string form
+        rather than emitting non-serializable Infinity/NaN or failing the
+        response.
+
     Args:
         value: Value to serialize (Decimal, date, datetime, bytes, etc.)
 
@@ -51,7 +61,16 @@ def serialize_for_json(value: Any) -> Any:  # noqa: ANN401
         JSON-serializable value
     """
     if isinstance(value, decimal.Decimal):
-        return float(value)
+        try:
+            as_float = float(value)
+        except (OverflowError, ValueError):
+            as_float = float("inf")
+        # float() maps out-of-range Decimals to inf/-inf and some to nan, none
+        # of which are valid JSON. Keep the exact decimal text in that case so
+        # the response stays serializable instead of emitting Infinity/NaN.
+        if not math.isfinite(as_float):
+            return str(value)
+        return as_float
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if isinstance(value, bytes):

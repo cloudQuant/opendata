@@ -248,6 +248,29 @@ class TestApiKeyService:
         with pytest.raises(ApiKeyError, match="cannot be rotated"):
             await service.rotate(issued.record)
 
+    async def test_concurrent_rotation_only_one_wins(self, test_db, owner, monkeypatch):
+        """AC4-05: a lost conditional UPDATE must fail closed, not double-issue."""
+        from unittest.mock import AsyncMock
+
+        service = ApiKeyService(test_db)
+        issued = await service.issue(owner=owner, name="raced", scopes=["*"])
+        keys_before = len((await test_db.execute(select(ApiKey))).scalars().all())
+
+        # Simulate another request winning the conditional UPDATE first:
+        # the revocation statement matches no still-ACTIVE row.
+        zero_rows = AsyncMock()
+        zero_rows.rowcount = 0
+        monkeypatch.setattr(test_db, "execute", AsyncMock(return_value=zero_rows))
+        monkeypatch.setattr(test_db, "rollback", AsyncMock())
+
+        with pytest.raises(ApiKeyError, match="already revoked"):
+            await service.rotate(issued.record)
+        test_db.rollback.assert_awaited()
+        # No replacement key should have been committed on the losing path.
+        monkeypatch.undo()
+        keys_after = len((await test_db.execute(select(ApiKey))).scalars().all())
+        assert keys_after == keys_before
+
     async def test_list_keys_scopes_to_the_owner(self, test_db, owner):
         from opendata.models.user import User
 

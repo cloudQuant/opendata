@@ -288,3 +288,41 @@ class TestRefreshTokenDirect:
         with pytest.raises(HTTPException) as exc_info:
             await refresh_token(request=request, db=test_db)
         assert exc_info.value.status_code == 401
+
+
+class TestRegisterRace:
+    """P0-11: a DB unique-constraint race must surface as 400, not 500."""
+
+    @pytest.mark.asyncio
+    async def test_integrity_error_on_commit_returns_400(self, test_db: AsyncSession):
+
+        from fastapi import HTTPException
+        from sqlalchemy.exc import IntegrityError
+
+        from opendata.api.auth import register
+        from opendata.api.schemas import RegisterRequest
+
+        request = RegisterRequest(
+            email="racetest@example.com",
+            password="Password123!",
+            password_confirm="Password123!",
+        )
+        original_func = getattr(register, "__original_func__", register)
+
+        real_commit = test_db.commit
+        calls = {"n": 0}
+
+        async def flaky_commit():
+            calls["n"] += 1
+            raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+
+        test_db.commit = flaky_commit  # type: ignore[method-assign]
+        try:
+            with pytest.raises(HTTPException) as exc_info:
+                await original_func(request=request, db=test_db)
+        finally:
+            test_db.commit = real_commit  # type: ignore[method-assign]
+
+        assert exc_info.value.status_code == 400
+        assert "already registered" in exc_info.value.detail
+        assert calls["n"] == 1

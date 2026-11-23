@@ -108,6 +108,12 @@ class RefreshTokenRequest(BaseModel):
     refresh_token: str
 
 
+class LogoutRequest(BaseModel):
+    """Optional logout body; when a refresh token is supplied it is revoked too."""
+
+    refresh_token: str | None = None
+
+
 # User schemas
 class UserResponse(BaseModel):
     """User response schema."""

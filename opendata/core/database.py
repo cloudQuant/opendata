@@ -5,6 +5,7 @@ Provides async database session management using SQLAlchemy.
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from loguru import logger
 from sqlalchemy import MetaData, select
@@ -19,6 +20,24 @@ from opendata.core.config import settings
 
 # Create metadata with extend_existing for development convenience
 metadata = MetaData()
+
+
+def _persist_generated_admin_password(password: str, app_settings: object) -> Path:
+    """Write a generated bootstrap admin password to a 0600 file under data_dir.
+
+    A generated password that only exists in a log line is effectively
+    unrecoverable and permanently locks the operator out (P0-02). Persisting
+    it under the configured data directory with owner-only permissions gives
+    a stable, retrievable credential without printing the full value.
+    """
+    import os
+
+    data_dir = Path(getattr(app_settings, "data_dir", Path("./data")))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    secret_path = data_dir / ".admin_password"
+    secret_path.write_text(password, encoding="utf-8")
+    os.chmod(secret_path, 0o600)
+    return secret_path
 
 
 class Base(DeclarativeBase):
@@ -157,19 +176,27 @@ async def init_db() -> None:
         # died mid-way) failed on every later startup with a duplicate key on
         # the unique interface_categories.name index.
 
-        # Create default admin user if missing (password from env or generated)
+        # Create default admin user if missing. The password is resolved from
+        # the process env (explicit override) or pydantic settings — the latter
+        # reads ``.env``, which os.getenv alone cannot see (P0-02 root cause).
+        # When neither supplies one, generate a strong password but persist it
+        # to a 0600 file so it stays recoverable instead of locking admin out.
         import os
         import secrets
+
+        from opendata.core.config import settings as _settings
 
         existing_admin = await session.execute(select(User).where(User.username == "admin"))
         admin_created = False
         if existing_admin.scalar_one_or_none() is None:
-            default_pw = os.getenv("ADMIN_DEFAULT_PASSWORD") or secrets.token_urlsafe(16)
-            if not os.getenv("ADMIN_DEFAULT_PASSWORD"):
+            default_pw = os.getenv("ADMIN_DEFAULT_PASSWORD") or _settings.admin_default_password
+            if not default_pw:
+                default_pw = secrets.token_urlsafe(16)
+                _persist_generated_admin_password(default_pw, _settings)
                 logger.warning(
-                    "No ADMIN_DEFAULT_PASSWORD set. Generated random password: "
-                    f"{default_pw[:3]}{'*' * (len(default_pw) - 3)} "
-                    "(set ADMIN_DEFAULT_PASSWORD env var to control this)"
+                    "No ADMIN_DEFAULT_PASSWORD set. Generated an admin password and "
+                    "persisted it (0600) under the data directory; set "
+                    "ADMIN_DEFAULT_PASSWORD in env/.env to control this explicitly."
                 )
             admin_user = User(
                 username="admin",

@@ -39,6 +39,22 @@ if TYPE_CHECKING:
     from opendata.data.protocol import Fetcher, FetchResult
 
 
+def _row_hash(values: list[Any]) -> str:
+    """Collision-resistant, deterministic hash of one row's values.
+
+    The previous ``"|".join(values)`` scheme collided when a value itself
+    contained the separator (``['a|b','c']`` vs ``['a','b|c']``), and with
+    INSERT IGNORE on the unique ``row_hash`` key such a collision silently
+    dropped a legitimate row. Canonical JSON serializes each value with its
+    type preserved and is unambiguous regardless of embedded delimiters.
+    MD5 is retained as a non-cryptographic content fingerprint.
+    """
+    import json
+
+    canonical = json.dumps(values, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.md5(canonical.encode(), usedforsecurity=False).hexdigest()
+
+
 class DataAcquisitionService:
     """Service for acquiring financial data using akshare.
 
@@ -521,17 +537,11 @@ class DataAcquisitionService:
         # Prepare data for insertion (convert NaN/NaT to None for MySQL)
         data = data.where(pd.notna(data), None)
 
-        # Compute row_hash for deduplication (MD5 of all data columns; non-crypto use)
+        # Compute a collision-resistant row_hash for deduplication.
         data_cols = list(data.columns)
-        data["row_hash"] = (
-            data[data_cols]
-            .astype(str)
-            .apply(
-                lambda row: hashlib.md5(
-                    "|".join(row.values).encode(), usedforsecurity=False
-                ).hexdigest(),
-                axis=1,
-            )
+        data["row_hash"] = data[data_cols].apply(
+            lambda row: _row_hash(list(row.values)),
+            axis=1,
         )
         records = cast("list[dict[str, Any]]", data.to_dict("records"))
 

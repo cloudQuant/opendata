@@ -372,7 +372,13 @@ def _parse_finite_float(value: str) -> float:
 
 
 def _parse_canonical_aware_datetime(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
+    # Python 3.10 (the project's minimum, see requires-python/target-version)
+    # datetime.fromisoformat does not accept a trailing "Z" until 3.11. Normalize
+    # the UTC designator first, matching the convention used across the codebase
+    # (e.g. migration_plan.py, reviewed_cli.py). Without this, every policy whose
+    # expires_at is written with a "Z" suffix is rejected on 3.10 (OCR source_policy.py:375).
+    parseable = value[:-1] + "+00:00" if value.endswith("Z") else value
+    parsed = datetime.fromisoformat(parseable)
     canonical = parsed.isoformat()
     if value.endswith("Z") and canonical.endswith("+00:00"):
         canonical = canonical[:-6] + "Z"

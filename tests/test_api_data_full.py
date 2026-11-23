@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import AsyncClient
 from loguru import logger
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opendata.api.data import _log_task_exception
@@ -102,6 +103,14 @@ async def _create_execution(
         "status": status,
         "retry_count": 0,
     }
+    # Attribute the manual download to the test user unless a test explicitly
+    # supplies an operator (e.g. a cross-user authorization case).
+    if "operator_id" not in kwargs:
+        from opendata.models.user import User
+
+        owner = (await db.execute(select(User).order_by(User.id).limit(1))).scalar_one_or_none()
+        if owner is not None:
+            defaults["operator_id"] = owner.id
     defaults.update(kwargs)
     execution = TaskExecution(**defaults)
     db.add(execution)

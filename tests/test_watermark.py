@@ -273,6 +273,43 @@ class TestStatementShapes:
 
         assert engine.params["limit"] == max(1, min(requested, MAX_REPLAY_LIMIT))
 
+    def test_unknown_watermark_returns_the_tail_not_the_head(self):
+        """AC4-34 (OCR watermark.py:167): an unknown since_batch_id must return
+        the most recent ``limit`` batches, not the oldest head of the stream.
+
+        Runs on an in-process SQLite warehouse so the set-based fallback
+        (MAX(seq) - limit) is exercised end-to-end without MySQL.
+        """
+        from sqlalchemy import create_engine as _create_engine
+        from sqlalchemy import text as _text
+
+        engine = _create_engine("sqlite://")
+        with engine.begin() as conn:
+            conn.execute(
+                _text(
+                    f"CREATE TABLE `{WATERMARK_TABLE}` ("
+                    "`batch_id` VARCHAR(36) PRIMARY KEY, `domain` VARCHAR(64), "
+                    "`source` VARCHAR(32), `layer` VARCHAR(16), "
+                    "`window_start` DATE, `window_end` DATE, `rows_written` INTEGER, "
+                    "`created_at` DATETIME, `seq` INTEGER)"
+                )
+            )
+            ids = [new_batch_id() for _ in range(5)]
+            for i, bid in enumerate(ids, start=1):
+                conn.execute(
+                    _text(
+                        f"INSERT INTO `{WATERMARK_TABLE}` "  # noqa: S608  # constant table name, fixed literal rows
+                        "(`batch_id`,`domain`,`source`,`layer`,`window_start`,`window_end`,"
+                        "`rows_written`,`created_at`,`seq`) VALUES "
+                        f"('{bid}','d','ths','ods',NULL,NULL,{i},'2026-09-24',{i})"
+                    )
+                )
+
+        replayed = replay_since(engine, domain="d", since_batch_id="unknown", limit=3)
+
+        # The tail (seq 3,4,5), oldest first - not the head (1,2,3).
+        assert [b.seq for b in replayed] == [3, 4, 5]
+
     def test_a_recorded_batch_goes_through_a_transaction_and_carries_its_window(self):
         engine = RecordingWarehouse()
 

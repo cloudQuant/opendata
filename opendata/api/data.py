@@ -23,11 +23,29 @@ from opendata.api.schemas import (
 from opendata.data.capability import Capability
 from opendata.data.registry import authority_baseline, get_registry
 from opendata.models.interface import DataInterface
-from opendata.models.task import TaskExecution, TaskStatus
+from opendata.models.task import TaskExecution, TaskStatus, TriggeredBy
+from opendata.models.user import UserRole
 from opendata.services.data_acquisition import DataAcquisitionService
 from opendata.utils.constants import ESTIMATED_DOWNLOAD_SECONDS
 
 router = APIRouter()
+
+
+def _assert_can_access_execution(execution: TaskExecution, current_user: CurrentUser) -> None:
+    """Authorize access to a manual download execution (P0-06).
+
+    Owner or admin only. Scheduler-owned rows (no operator) are not reachable
+    through the manual download endpoints. Returns 404 semantics are handled by
+    the caller; a forbidden cross-user read raises 403.
+    """
+    if current_user.role is UserRole.ADMIN:
+        return
+    if execution.operator_id is None or execution.operator_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this execution",
+        )
+
 
 # Service instance
 data_service = DataAcquisitionService()
@@ -120,6 +138,10 @@ async def trigger_download(
         script_id=iface.name,
         status=TaskStatus.PENDING,
         retry_count=0,
+        # Attribute the manual download so ownership-based authorization is
+        # possible on the status/result endpoints (P0-06).
+        triggered_by=TriggeredBy.MANUAL,
+        operator_id=current_user.id,
     )
 
     db.add(execution)
@@ -196,6 +218,8 @@ async def get_download_progress(
             detail="Execution not found",
         )
 
+    _assert_can_access_execution(execution, current_user)
+
     # Calculate progress
     progress = 0.0
     if execution.status == TaskStatus.COMPLETED:
@@ -250,6 +274,8 @@ async def get_download_result(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Execution not found",
         )
+
+    _assert_can_access_execution(execution, current_user)
 
     if execution.status == TaskStatus.RUNNING:
         raise HTTPException(
