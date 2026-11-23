@@ -22,7 +22,7 @@ import stat
 
 # Keep this runtime import: ``Iterable`` appears in public annotations that callers
 # may resolve with ``typing.get_type_hints``.
-from collections.abc import Iterable  # noqa: TC003
+from collections.abc import Iterable
 
 # Explicit same-name aliases retain these legacy module exports after extraction.
 from collections.abc import Mapping as Mapping

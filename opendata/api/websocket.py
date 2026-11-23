@@ -171,7 +171,7 @@ async def _authenticate_ws(ws: WebSocket) -> dict[str, Any] | None:
     if token_blacklist.is_revoked(token):
         return None
 
-    payload = verify_token(token, token_type="access")  # noqa: S106  # nosec B106  # 类型标签，非密钥
+    payload = verify_token(token, token_type="access")  # nosec B106  # 类型标签，非密钥
     return payload
 
 

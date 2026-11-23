@@ -199,7 +199,7 @@ class DataAcquisitionService:
                     )
                     cancelled.error_message = "Execution cancelled"
                     await db.commit()
-            except Exception as persist_error:  # noqa: BLE001 - cancellation must still propagate
+            except Exception as persist_error:
                 logger.error(
                     "Could not persist CANCELLED for {}: {}",
                     execution_id,

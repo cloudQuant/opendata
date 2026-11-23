@@ -32,7 +32,7 @@ def generate_table_name(interface_name: str, prefix: str = "ak_") -> str:
     return f"{prefix}{clean_name}"
 
 
-def clean_column_names(columns: list[str] | Any) -> list[str]:  # noqa: ANN401
+def clean_column_names(columns: list[str] | Any) -> list[str]:
     """
     Clean DataFrame column names for SQL compatibility.
 

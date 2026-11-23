@@ -98,7 +98,7 @@ class TokenResponse(BaseModel):
 
     access_token: str
     refresh_token: str
-    token_type: str = "bearer"  # noqa: S105  # OAuth2 field name, not a credential
+    token_type: str = "bearer"  # OAuth2 field name, not a credential
     expires_in: int  # seconds
 
 

@@ -16,14 +16,14 @@ Two surfaces:
 from __future__ import annotations
 
 import asyncio
-from datetime import date  # noqa: TC003  # FastAPI reads the annotation at runtime
+from datetime import date  # FastAPI reads the annotation at runtime
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from opendata.api.dependencies import (
-    CurrentUser,  # noqa: TC001  # FastAPI resolves the Annotated alias at runtime
+    CurrentUser,  # FastAPI resolves the Annotated alias at runtime
 )
 from opendata.api.schemas import APIResponse
 from opendata.core.database import get_db
@@ -80,7 +80,7 @@ def _remember(run_id: str, entry: dict[str, Any]) -> None:
         _TASKS.pop(oldest_run_id, None)
 
 
-async def _execute_run(run_id: str, **kwargs: Any) -> None:  # noqa: ANN401 - job parameters
+async def _execute_run(run_id: str, **kwargs: Any) -> None:
     """Run the batch in the background and record how it ended."""
     entry = _RUNS[run_id]
     try:
