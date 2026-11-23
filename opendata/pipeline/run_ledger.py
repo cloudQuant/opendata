@@ -1137,6 +1137,10 @@ def _validate_snapshot(jobsnapshot_json: str) -> None:
         )
     except (json.JSONDecodeError, ValueError) as exc:
         raise ValueError("jobsnapshot_json must contain valid JSON") from exc
+    except RecursionError as exc:
+        # Deeply nested JSON raises RecursionError (a RuntimeError, not a
+        # JSONDecodeError); the 1 MiB size cap does not bound nesting depth.
+        raise ValueError("jobsnapshot_json nesting is too deep") from exc
     if not isinstance(snapshot, dict):
         raise ValueError("jobsnapshot_json must encode a JSON object")
     _reject_secret_fields(snapshot)
