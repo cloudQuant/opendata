@@ -18,6 +18,7 @@ import logging
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Iterator
@@ -183,11 +184,17 @@ def _http_get(
     fatal.  Verification is never disabled -- a wrong- cert response is
     discarded, not accepted.
     """
+    # Scheme allowlist: reject file:/custom protocols before opening (S310).
+    parsed_scheme = urllib.parse.urlparse(url).scheme.lower()
+    if parsed_scheme not in {"http", "https"}:
+        raise ValueError(f"unsupported URL scheme for binance fetch: {parsed_scheme!r}")
+
+    # Scheme is allowlisted just above, so the URL open cannot target file:.
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     last_error: Exception | None = None
     for attempt in range(max_attempts):
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 404:

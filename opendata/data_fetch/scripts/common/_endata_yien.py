@@ -72,6 +72,7 @@ class EndataYienClient:
         self.session.get(f"{BASE_URL}/BoxOffice/Movie", timeout=self.timeout)
 
     def api(self, endpoint: str, params: dict[str, Any] | None = None) -> Any:
+        # Non-cryptographic cache-buster query param, not a security token.
         payload = {"r": random.random()}
         payload.update(params or {})
         response = self.session.post(
