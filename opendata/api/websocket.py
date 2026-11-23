@@ -236,7 +236,8 @@ async def execution_updates(ws: WebSocket) -> None:
         logger.debug("WebSocket idle timeout, closing connection")
         await ws.close(code=4002, reason="Idle timeout")
     except WebSocketDisconnect:
-        pass
+        # Normal client-initiated close; the finally block unregisters it.
+        logger.debug("WebSocket client disconnected")
     except Exception as e:
         logger.debug(f"WebSocket error: {e}")
     finally:

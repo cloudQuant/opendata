@@ -207,8 +207,14 @@ class DataAcquisitionService:
                 )
                 try:
                     await db.rollback()
-                except Exception:
-                    pass
+                except Exception as rollback_error:
+                    # Best-effort cleanup during cancellation; the original
+                    # CancelledError must still propagate regardless.
+                    logger.debug(
+                        "Rollback after CANCELLED persist failed for {}: {}",
+                        execution_id,
+                        type(rollback_error).__name__,
+                    )
             raise
 
         except Exception as e:

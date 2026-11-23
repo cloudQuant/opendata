@@ -83,8 +83,9 @@ def _update_env_file(env_path: Path | str, updates: dict[str, str]) -> None:
         # Clean up the temp file on any failure before propagating.
         try:
             os.unlink(tmp_name)
-        except OSError:
-            pass
+        except OSError as cleanup_error:
+            # The original error is more important than the cleanup failure.
+            logger.debug("Could not remove temp env file {}: {}", tmp_name, cleanup_error)
         raise
 
 
