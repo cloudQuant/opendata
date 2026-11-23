@@ -208,8 +208,9 @@ async def execution_updates(ws: WebSocket) -> None:
         await ws.close(code=4001, reason="Authentication required")
         return
 
+    raw_sub = payload.get("sub")
     try:
-        user_id = int(payload.get("sub")) if payload.get("sub") is not None else None
+        user_id = int(raw_sub) if isinstance(raw_sub, str | int) else None
     except (TypeError, ValueError):
         user_id = None
 
