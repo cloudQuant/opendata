@@ -166,3 +166,36 @@ class TestInsertData:
         mock_db = AsyncMock()
         result = await svc._insert_data("test_tbl", pd.DataFrame(), mock_db)
         assert result == 0
+
+
+class TestInsertErrorPropagation:
+    """AC4-08: real database errors must surface, not be silently swallowed."""
+
+    @pytest.mark.asyncio
+    async def test_non_duplicate_db_error_propagates(self):
+        import sqlalchemy
+
+        svc = DataAcquisitionService()
+        df = pd.DataFrame({"symbol": ["600519"], "value": [1]})
+        data_db = AsyncMock()
+
+        # A generic operational error (not a duplicate-key ignore) must escape
+        # so the caller records FAILED instead of reporting phantom success.
+        data_db.execute = AsyncMock(
+            side_effect=sqlalchemy.exc.OperationalError(
+                "INSERT", {}, RuntimeError("disk full")
+            )
+        )
+        with patch(
+            "opendata.services.data_acquisition.safe_table_name",
+            return_value="`ak_x`",
+        ):
+            with pytest.raises(sqlalchemy.exc.OperationalError, match="disk full"):
+                await svc._insert_data("ak_x", df, data_db)
+
+    @pytest.mark.asyncio
+    async def test_empty_dataframe_is_a_noop(self):
+        svc = DataAcquisitionService()
+        data_db = AsyncMock()
+        assert await svc._insert_data("ak_x", pd.DataFrame(), data_db) == 0
+        data_db.execute.assert_not_called()
