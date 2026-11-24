@@ -1623,26 +1623,28 @@ class PublicationStore:
             )
             if row is None:
                 return None
-            snapshot = _snapshot_from_row(row)
-            publication_row = (
-                connection.execute(
-                    select(PUBLICATIONS).where(
-                        PUBLICATIONS.c.dataset_id == snapshot.dataset_id,
-                        PUBLICATIONS.c.publication_id == snapshot.publication_id,
+            try:
+                snapshot = _snapshot_from_row(row)
+                publication_row = (
+                    connection.execute(
+                        select(PUBLICATIONS).where(
+                            PUBLICATIONS.c.dataset_id == snapshot.dataset_id,
+                            PUBLICATIONS.c.publication_id == snapshot.publication_id,
+                        )
                     )
+                    .mappings()
+                    .first()
                 )
-                .mappings()
-                .first()
-            )
-        if publication_row is None:
-            raise SnapshotError("snapshot publication metadata is missing")
-        try:
-            publication = _publication_from_row(publication_row)
-            _verify_snapshot_selection_binding(snapshot, publication)
-        except SnapshotError:
-            raise
-        except (KeyError, TypeError, ValueError, OverflowError) as exc:
-            raise SnapshotError("snapshot selection metadata is invalid") from exc
+                if publication_row is None:
+                    raise SnapshotError("snapshot publication metadata is missing")
+                publication = _publication_from_row(publication_row)
+                _verify_snapshot_selection_binding(snapshot, publication)
+            except SnapshotError:
+                raise
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                # A corrupt stored row must surface as SnapshotError, not a
+                # raw KeyError/TypeError escaping the row parser.
+                raise SnapshotError("snapshot selection metadata is invalid") from exc
         _require_unexpired(snapshot)
         return snapshot
 
@@ -3224,6 +3226,12 @@ def _snapshot_from_row(row: RowMapping) -> SnapshotRecord:
 
 def _published_record_from_row(row: RowMapping) -> PublishedRecord:
     """Parse the selected row version without conflating its time dimensions."""
+    try:
+        payload = json.loads(row["record_json"])
+    except (json.JSONDecodeError, TypeError) as exc:
+        # A corrupt stored payload must surface as the domain SnapshotError,
+        # not a raw JSONDecodeError that aborts page reads with a 500.
+        raise SnapshotError("stored record_json is not valid JSON") from exc
     return PublishedRecord(
         dataset_id=row["dataset_id"],
         business_key=row["business_key"],
@@ -3235,7 +3243,7 @@ def _published_record_from_row(row: RowMapping) -> PublishedRecord:
         observed_at=_parse_timestamp(row["observed_at"]),
         source_published_at=_parse_timestamp(row["source_published_at"]),
         available_at=_parse_timestamp(row["available_at"]),
-        payload=json.loads(row["record_json"]),
+        payload=payload,
         record_hash=row["record_hash"],
     )
 
