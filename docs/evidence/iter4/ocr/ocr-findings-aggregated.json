@@ -847,5 +847,13 @@
       "category": "maintainability",
       "severity": "low"
     }
-  ]
+  ],
+  "extended_coverage": {
+    "files_with_ocr_json": 26,
+    "large_file_rescan": {
+      "opendata_pipeline_run_ledger_py.json": 2,
+      "opendata_pipeline_publication_store_py.json": 3
+    },
+    "process_executor_note": "whole-file and segmented LLM scans exceed gateway context budget (LLM timeout); left as documented partial-coverage, not claimed complete"
+  }
 }
