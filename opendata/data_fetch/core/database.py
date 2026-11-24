@@ -244,7 +244,8 @@ class Database:
                 if base_date is None:
                     raise ValueError(f"不支持的日期格式: {base_month}")
 
-            assert base_date is not None  # Type narrow for mypy
+            if base_date is None:  # runtime guard (assert is removed under -O)
+                raise ValueError(f"不支持的日期格式: {base_month}")
             if base_date.month == 12:
                 next_month = base_date.replace(year=base_date.year + 1, month=1, day=1)
             else:

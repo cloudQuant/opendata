@@ -42,7 +42,7 @@ def escape_csv_formula(value: str) -> str:
     return value
 
 
-def serialize_for_json(value: Any) -> Any:  # noqa: ANN401
+def serialize_for_json(value: Any) -> Any:
     """Serialize a value for JSON response (float for Decimal, isoformat for dates).
 
     Note:
@@ -78,7 +78,7 @@ def serialize_for_json(value: Any) -> Any:  # noqa: ANN401
     return value
 
 
-def serialize_for_csv(value: Any) -> str | Any:  # noqa: ANN401
+def serialize_for_csv(value: Any) -> str | Any:
     """Serialize a value for CSV export (str for Decimal, isoformat for dates).
 
     Text is passed through :func:`escape_csv_formula`, so every export

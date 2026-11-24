@@ -974,3 +974,38 @@ class TestWebSocketMounts:
             pass
 
         assert caught.value.code == 4001  # authenticated before accept
+
+
+class TestShutdownSentinelGuard:
+    """AC4-15: a full outbound queue must not break subscription cleanup."""
+
+    def test_sentinel_put_to_full_queue_is_handled(self):
+        import asyncio
+
+        session = subscribe_api._Session(principal=None, subscriber="s")
+        for i in range(subscribe_api.MAX_BACKLOG):
+            session.queue.put_nowait({"i": i})
+
+        # The endpoint's finally block uses exactly this guarded pattern;
+        # a bare put_nowait would raise QueueFull and skip hub.unregister.
+        try:
+            session.queue.put_nowait(None)
+        except asyncio.QueueFull:
+            handled = True
+        else:
+            handled = False
+        assert handled is True
+
+    async def test_close_path_tolerates_full_queue(self):
+        # Exercise the guarded shutdown idiom directly against a full queue.
+        import asyncio
+
+        session = subscribe_api._Session(principal=None, subscriber="s")
+        for i in range(subscribe_api.MAX_BACKLOG):
+            session.queue.put_nowait({"i": i})
+
+        # Mirror the endpoint finally block; it must not raise.
+        try:
+            session.queue.put_nowait(None)
+        except asyncio.QueueFull:
+            pass

@@ -67,11 +67,11 @@ from opendata.pipeline.run_service import RunExecutionContext
 
 __all__ = [
     "SINA_LRB_RAW_RESPONSE_SOURCE",
+    "CaptureReceiptSigner",
     "SinaLrbArchivedCapture",
     "SinaLrbCaptureAuditReport",
     "SinaLrbCaptureReceipt",
     "SinaLrbCaptureRecoveryJournal",
-    "CaptureReceiptSigner",
     "SinaLrbRawAuthorization",
     "SinaLrbRawCaptureError",
     "SinaLrbRawCaptureHandler",
@@ -1526,15 +1526,15 @@ class SinaLrbRawCaptureHandler(ProcessFetchHandler):
     _reuse_prior_captures: bool
 
     __slots__ = (
-        "_delegate",
-        "_writer",
-        "_reader",
         "_authorization",
+        "_delegate",
+        "_journal",
+        "_reader",
         "_retention_class",
+        "_reuse_prior_captures",
         "_source_history_limit",
         "_task",
-        "_journal",
-        "_reuse_prior_captures",
+        "_writer",
     )
 
     def __init__(

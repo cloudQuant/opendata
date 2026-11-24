@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -250,9 +251,14 @@ def _env_file_proxy_candidates() -> tuple[list[str], list[int]]:
 
 
 def _local_listening_ports() -> list[int]:
+    # Resolve an absolute executable path so a PATH-shadowed "lsof" cannot be
+    # invoked (S607 partial-path process start).
+    lsof_path = shutil.which("lsof")
+    if not lsof_path:
+        return []
     try:
         result = subprocess.run(
-            ["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"],
+            [lsof_path, "-nP", "-iTCP", "-sTCP:LISTEN"],
             check=False,
             capture_output=True,
             text=True,

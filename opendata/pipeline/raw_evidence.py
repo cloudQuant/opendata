@@ -22,7 +22,7 @@ import stat
 
 # Keep this runtime import: ``Iterable`` appears in public annotations that callers
 # may resolve with ``typing.get_type_hints``.
-from collections.abc import Iterable  # noqa: TC003
+from collections.abc import Iterable
 
 # Explicit same-name aliases retain these legacy module exports after extraction.
 from collections.abc import Mapping as Mapping
@@ -328,6 +328,8 @@ def _open_root_directory(path: Path) -> int:
                 os.mkdir(component, mode=0o700, dir_fd=descriptor)
                 created = True
             except FileExistsError:
+                # Idempotent path creation: an existing directory is the
+                # expected state, not an error to surface or log.
                 pass
             child_descriptor = os.open(
                 component,
@@ -370,6 +372,8 @@ def _open_private_child(parent_descriptor: int, name: str) -> int:
         os.mkdir(name, mode=0o700, dir_fd=parent_descriptor)
         created = True
     except FileExistsError:
+        # Idempotent path creation: reusing an existing artifact directory is
+        # intentional, not a swallowed failure.
         pass
     try:
         descriptor = os.open(

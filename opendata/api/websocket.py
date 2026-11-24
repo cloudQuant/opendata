@@ -25,21 +25,46 @@ class ConnectionManager:
 
     def __init__(self) -> None:
         """Start with no connections and a lock around the connection list."""
-        self._connections: list[WebSocket] = []
+        # Each entry binds a socket to the authenticated user id so execution
+        # events can be routed to their owner instead of leaking across users.
+        self._connections: list[tuple[WebSocket, int | None]] = []
         self._lock = asyncio.Lock()
 
-    async def connect(self, ws: WebSocket) -> None:
+    async def connect(self, ws: WebSocket, user_id: int | None = None) -> None:
         """Accept the socket and add it to the broadcast list."""
         await ws.accept()
         async with self._lock:
-            self._connections.append(ws)
+            self._connections.append((ws, user_id))
         logger.debug(f"WebSocket connected, total={len(self._connections)}")
 
     async def disconnect(self, ws: WebSocket) -> None:
         """Remove the socket from the broadcast list."""
         async with self._lock:
-            self._connections = [c for c in self._connections if c is not ws]
+            self._connections = [entry for entry in self._connections if entry[0] is not ws]
         logger.debug(f"WebSocket disconnected, total={len(self._connections)}")
+
+    async def _send_to(
+        self, targets: list[tuple[WebSocket, int | None]], message: dict[str, Any]
+    ) -> None:
+        payload = json.dumps(message, default=str)
+        stale: list[WebSocket] = []
+
+        async def _send(entry: tuple[WebSocket, int | None]) -> None:
+            ws = entry[0]
+            try:
+                await asyncio.wait_for(ws.send_text(payload), timeout=_WS_SEND_TIMEOUT)
+            except Exception as e:  # 一条断开的连接不能中断其余广播
+                logger.debug(f"WebSocket send failed (stale connection): {e}")
+                stale.append(ws)
+
+        await asyncio.gather(*(_send(entry) for entry in targets))
+
+        if stale:
+            async with self._lock:
+                stale_ids = {id(ws) for ws in stale}
+                self._connections = [
+                    entry for entry in self._connections if id(entry[0]) not in stale_ids
+                ]
 
     async def broadcast(self, message: dict[str, Any]) -> None:
         """Send a JSON message to all connected clients.
@@ -54,25 +79,21 @@ class ConnectionManager:
             if not self._connections:
                 return
             targets = list(self._connections)
+        await self._send_to(targets, message)
 
-        payload = json.dumps(message, default=str)
-        stale: list[WebSocket] = []
+    async def send_to_user(self, user_id: int | None, message: dict[str, Any]) -> None:
+        """Route one execution event to its owner's sockets only.
 
-        async def _send(ws: WebSocket) -> None:
-            try:
-                await asyncio.wait_for(ws.send_text(payload), timeout=_WS_SEND_TIMEOUT)
-            except Exception as e:  # 一条断开的连接不能中断其余广播
-                logger.debug(f"WebSocket send failed (stale connection): {e}")
-                stale.append(ws)
-
-        await asyncio.gather(*(_send(ws) for ws in targets))
-
-        if stale:
-            async with self._lock:
-                stale_ids = {id(ws) for ws in stale}
-                self._connections = [
-                    c for c in self._connections if id(c) not in stale_ids
-                ]
+        Cross-user isolation (AC4-30): a user must never receive another
+        user's execution status. When no owner is known the event is dropped
+        rather than fanned out to every subscriber.
+        """
+        if user_id is None:
+            return
+        async with self._lock:
+            targets = [entry for entry in self._connections if entry[1] == user_id]
+        if targets:
+            await self._send_to(targets, message)
 
     @property
     def active_count(self) -> int:
@@ -98,16 +119,21 @@ async def broadcast_execution_update(
     task_id: int | None,
     status: str,
     *,
+    operator_id: int | None = None,
     rows_before: int | None = None,
     rows_after: int | None = None,
     error_message: str | None = None,
     duration: float | None = None,
 ) -> None:
-    """Broadcast an execution status change to all WebSocket clients.
+    """Route an execution status change to the owner's WebSocket clients.
 
-    Call this from scheduler / execution_service whenever status changes.
+    Events are delivered only to sockets authenticated as ``operator_id`` so
+    one user cannot observe another user's executions (AC4-30). Scheduler-
+    owned rows (``operator_id is None``) have no manual subscriber and are
+    not fanned out globally.
     """
-    await ws_manager.broadcast(
+    await ws_manager.send_to_user(
+        operator_id,
         {
             "type": "execution_update",
             "data": {
@@ -120,7 +146,7 @@ async def broadcast_execution_update(
                 "duration": duration,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             },
-        }
+        },
     )
 
 
@@ -129,24 +155,24 @@ async def broadcast_execution_update(
 # ---------------------------------------------------------------------------
 
 
-async def _authenticate_ws(ws: WebSocket) -> bool:
+async def _authenticate_ws(ws: WebSocket) -> dict[str, Any] | None:
     """Validate token query param for WebSocket connections.
 
-    Accepts ``/ws/executions?token=<jwt>``.  Returns True if valid,
-    False otherwise (caller should close the socket).
+    Accepts ``/ws/executions?token=<jwt>``. Returns the decoded payload (with
+    ``sub``) when valid, or None so the caller closes the socket.
     """
     token = ws.query_params.get("token")
     if not token:
-        return False
+        return None
 
     from opendata.core.security import verify_token
     from opendata.core.token_blacklist import token_blacklist
 
     if token_blacklist.is_revoked(token):
-        return False
+        return None
 
-    payload = verify_token(token, token_type="access")  # noqa: S106  # nosec B106  # 类型标签，非密钥
-    return payload is not None
+    payload = verify_token(token, token_type="access")  # nosec B106  # 类型标签，非密钥
+    return payload
 
 
 _WS_IDLE_TIMEOUT = 90  # seconds: disconnect if no client message received
@@ -177,11 +203,18 @@ async def execution_updates(ws: WebSocket) -> None:
     nothing for 90 s the connection is closed to prevent zombie sockets.
     """
     # Authenticate before accepting
-    if not await _authenticate_ws(ws):
+    payload = await _authenticate_ws(ws)
+    if payload is None:
         await ws.close(code=4001, reason="Authentication required")
         return
 
-    await ws_manager.connect(ws)
+    raw_sub = payload.get("sub")
+    try:
+        user_id = int(raw_sub) if isinstance(raw_sub, str | int) else None
+    except (TypeError, ValueError):
+        user_id = None
+
+    await ws_manager.connect(ws, user_id)
 
     async def _server_ping() -> None:
         """Periodically send server-side ping to keep the connection alive."""
@@ -204,7 +237,8 @@ async def execution_updates(ws: WebSocket) -> None:
         logger.debug("WebSocket idle timeout, closing connection")
         await ws.close(code=4002, reason="Idle timeout")
     except WebSocketDisconnect:
-        pass
+        # Normal client-initiated close; the finally block unregisters it.
+        logger.debug("WebSocket client disconnected")
     except Exception as e:
         logger.debug(f"WebSocket error: {e}")
     finally:

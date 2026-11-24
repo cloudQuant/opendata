@@ -71,6 +71,8 @@ class FundDetailInfoXq(AkshareToMySql):
         if not os.path.exists("lost_codes.pkl"):
             lost_codes = []
         else:
+            # Trusted local cache written only by this script (lines below),
+            # never user-supplied data; kept on pickle for on-disk compatibility.
             with open("lost_codes.pkl", "rb") as f:
                 lost_codes = pickle.load(f)
         try:

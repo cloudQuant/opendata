@@ -117,7 +117,7 @@ class ScriptService:
         script_name: str,
         category: str,
         module_path: str,
-        **kwargs: Any,  # noqa: ANN401
+        **kwargs: Any,
     ) -> DataScript:
         """Create a new script."""
         script = DataScript(
@@ -154,7 +154,7 @@ class ScriptService:
         }
     )
 
-    async def update_script(self, script_id: str, **kwargs: Any) -> DataScript | None:  # noqa: ANN401
+    async def update_script(self, script_id: str, **kwargs: Any) -> DataScript | None:
         """Update an existing script with an explicit allowlist of fields."""
         script = await self.get_script(script_id)
         if not script:
@@ -204,7 +204,7 @@ class ScriptService:
         await self.db.commit()
         return True
 
-    def _resolve_entrypoint(self, module: Any, func_name: str) -> Any:  # noqa: ANN401
+    def _resolve_entrypoint(self, module: Any, func_name: str) -> Any:
         """Resolve callable entrypoint from module (function or class instance)."""
         entrypoint = getattr(module, func_name, None)
 
@@ -297,7 +297,7 @@ class ScriptService:
                 "error": str(e),
             }
 
-    def _serialize_result(self, result: Any) -> Any:  # noqa: ANN401
+    def _serialize_result(self, result: Any) -> Any:
         """Serialize execution result for JSON response."""
         import pandas as pd
 

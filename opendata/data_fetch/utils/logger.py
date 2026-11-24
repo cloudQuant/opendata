@@ -148,8 +148,10 @@ def _build_daily_or_size_rotation(max_bytes: int) -> str | Callable[[Any, Any], 
             file_date = _date_from_dated_log_name(Path(file.name).name)
             if file_date is not None and file_date < message_date:
                 return True
-        except Exception:
-            pass
+        except Exception as exc:
+            # Rotation probe is best-effort; fall through to size-based check.
+            logger.debug("dated rotation probe skipped: {}", exc)
+
 
         try:
             file.seek(0, 2)

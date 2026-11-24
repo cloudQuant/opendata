@@ -109,7 +109,7 @@ async def get_current_user(
 
     payload = verify_token(
         token,
-        token_type="access",  # noqa: S106  # nosec B106  # token type, not a credential
+        token_type="access",  # nosec B106  # token type, not a credential
     )
 
     if payload is None:

@@ -1038,12 +1038,15 @@ class _CallbackTransactionGuard:
         """Allow one DML/SELECT statement and reject transaction or DDL SQL."""
         if self._violation is not None:
             raise RunTransactionBoundaryError(self._violation)
-        if ";" in statement:
-            self._violation = "multi-statement SQL is forbidden in a fenced write"
-            raise RunTransactionBoundaryError(self._violation)
         if self._consume_savepoint_sql(statement):
             return
         uncommented = _SQL_LEADING_COMMENTS.sub("", statement, count=1)
+        # Reject statement separators on the executable text. Stripping the
+        # leading comment first means a ';' inside a comment cannot trigger a
+        # false positive, while any real multi-statement write stays blocked.
+        if ";" in uncommented:
+            self._violation = "multi-statement SQL is forbidden in a fenced write"
+            raise RunTransactionBoundaryError(self._violation)
         match = _SQL_KEYWORD.match(uncommented)
         keyword = match.group(1).upper() if match is not None else ""
         if keyword not in _ALLOWED_CALLBACK_SQL:
@@ -1137,6 +1140,10 @@ def _validate_snapshot(jobsnapshot_json: str) -> None:
         )
     except (json.JSONDecodeError, ValueError) as exc:
         raise ValueError("jobsnapshot_json must contain valid JSON") from exc
+    except RecursionError as exc:
+        # Deeply nested JSON raises RecursionError (a RuntimeError, not a
+        # JSONDecodeError); the 1 MiB size cap does not bound nesting depth.
+        raise ValueError("jobsnapshot_json nesting is too deep") from exc
     if not isinstance(snapshot, dict):
         raise ValueError("jobsnapshot_json must encode a JSON object")
     _reject_secret_fields(snapshot)

@@ -57,8 +57,9 @@ class IndexZhAHist(AkshareToMySql):
         finally:
             try:
                 self.disconnect_db()
-            except Exception:
-                pass
+            except Exception as disconnect_error:
+                # Cleanup must not mask the query outcome above.
+                self.logger.warning(f"disconnect_db failed: {disconnect_error}")
 
     @staticmethod
     def _index_secid_candidates(symbol: str) -> list[str]:

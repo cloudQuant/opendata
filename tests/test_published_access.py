@@ -114,6 +114,23 @@ def test_key_domain_permission_must_match_the_reviewed_dataset_domain() -> None:
         authorize(make_key(("bonds", "data.read")))
 
 
+def test_grant_permitted_operations_is_checked_independently_of_key_scopes() -> None:
+    """AC4-07 anti-regression: even a key holding an operation scope is denied
+    when the reviewed grant does not permit that operation."""
+    registry = DatasetGrantRegistry(
+        [make_grant(permitted_operations=["snapshot.read"])]
+    )
+    # Key carries data.read, but the grant only allows snapshot.read.
+    principal = make_key(("equity", "data.read"))
+    with pytest.raises(PublishedAccessError):
+        authorize(principal, registry=registry)
+    # The same key still cannot use an operation absent from its own scopes.
+    allowed_registry = DatasetGrantRegistry(
+        [make_grant(permitted_operations=["data.read", "snapshot.read"])]
+    )
+    assert authorize(principal, registry=allowed_registry).operation == "data.read"
+
+
 def test_jwt_user_can_read_and_create_snapshots_but_cannot_manage_jobs() -> None:
     """Ordinary JWT users get the bounded published-data operation set."""
     principal = Principal(user=make_user())

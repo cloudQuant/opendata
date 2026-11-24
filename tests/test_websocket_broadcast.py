@@ -1,4 +1,4 @@
-"""Iter4 AC4-30 (partial): broadcast sends outside the lock with per-client timeout."""
+"""Iter4 AC4-30: per-client timeout, head-of-line fix, and per-user routing."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class _FakeWS:
 async def test_broadcast_reaches_all_healthy_clients():
     manager = ConnectionManager()
     a, b = _FakeWS(), _FakeWS()
-    manager._connections.extend([a, b])
+    manager._connections.extend([(a, 1), (b, 2)])
 
     await manager.broadcast({"hello": "world"})
 
@@ -36,7 +36,7 @@ async def test_slow_client_does_not_block_fast_clients():
     manager = ConnectionManager()
     fast = _FakeWS()
     slow = _FakeWS(slow=True)
-    manager._connections.extend([slow, fast])
+    manager._connections.extend([(slow, 1), (fast, 2)])
 
     received_at: dict[str, float] = {}
     real_send = fast.send_text
@@ -61,9 +61,41 @@ async def test_broken_connection_is_pruned():
     manager = ConnectionManager()
     healthy = _FakeWS()
     broken = _FakeWS(fail=True)
-    manager._connections.extend([healthy, broken])
+    manager._connections.extend([(healthy, 1), (broken, 2)])
 
     await manager.broadcast({"x": 1})
 
-    assert broken not in manager._connections
-    assert healthy in manager._connections
+    assert all(entry[0] is not broken for entry in manager._connections)
+    assert any(entry[0] is healthy for entry in manager._connections)
+
+
+async def test_execution_event_routes_only_to_owner():
+    manager = ConnectionManager()
+    owner = _FakeWS()
+    other = _FakeWS()
+    manager._connections.extend([(owner, 7), (other, 8)])
+
+    await manager.send_to_user(7, {"type": "execution_update", "data": {"status": "running"}})
+
+    assert len(owner.sent) == 1
+    assert other.sent == []
+
+
+async def test_event_without_owner_is_not_fanned_out():
+    manager = ConnectionManager()
+    ws = _FakeWS()
+    manager._connections.extend([(ws, 7)])
+
+    # Scheduler-owned rows have no operator; they must not leak to any user.
+    await manager.send_to_user(None, {"type": "execution_update"})
+    assert ws.sent == []
+
+
+async def test_user_with_multiple_sockets_all_get_the_event():
+    manager = ConnectionManager()
+    first, second = _FakeWS(), _FakeWS()
+    manager._connections.extend([(first, 3), (second, 3)])
+
+    await manager.send_to_user(3, {"type": "execution_update"})
+
+    assert len(first.sent) == 1 and len(second.sent) == 1

@@ -131,7 +131,7 @@ class TaskScheduler:
                 try:
                     await self._schedule_task(task, db)
                     logger.info(f"Scheduled task: {task.name} (ID: {task.id})")
-                except Exception as e:  # noqa: PERF203  # 一条任务配不上不能拖累其余
+                except Exception as e:  # 一条任务配不上不能拖累其余
                     logger.error(f"Failed to schedule task {task.id}: {e}")
 
     async def _schedule_task(self, task: ScheduledTask, db: AsyncSession) -> None:
@@ -561,6 +561,7 @@ class TaskScheduler:
         task_id: int | None,
         status: TaskStatus,
         *,
+        operator_id: int | None = None,
         rows_before: int | None = None,
         rows_after: int | None = None,
         error_message: str | None = None,
@@ -574,6 +575,7 @@ class TaskScheduler:
                 execution_id=execution_id,
                 task_id=task_id,
                 status=status.value,
+                operator_id=operator_id,
                 rows_before=rows_before,
                 rows_after=rows_after,
                 error_message=error_message,

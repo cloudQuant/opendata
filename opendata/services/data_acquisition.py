@@ -178,6 +178,45 @@ class DataAcquisitionService:
 
             return rows_affected
 
+        except asyncio.CancelledError:
+            # A real cancellation (task.cancel()) must not be swallowed by the
+            # broad ``except Exception`` below (CancelledError is a
+            # BaseException since 3.8). Persist CANCELLED and re-raise so the
+            # caller observes cancellation rather than a phantom COMPLETED.
+            logger.warning("Download {} was cancelled", execution_id)
+            try:
+                await db.rollback()
+                cancelled = await db.get(TaskExecution, execution_id)
+                if cancelled is not None and cancelled.status not in {
+                    TaskStatus.COMPLETED,
+                    TaskStatus.CANCELLED,
+                }:
+                    finished_at = datetime.now(timezone.utc)
+                    cancelled.status = TaskStatus.CANCELLED
+                    cancelled.end_time = finished_at
+                    cancelled.duration = max(
+                        (finished_at - started_at).total_seconds(), 0.0
+                    )
+                    cancelled.error_message = "Execution cancelled"
+                    await db.commit()
+            except Exception as persist_error:
+                logger.error(
+                    "Could not persist CANCELLED for {}: {}",
+                    execution_id,
+                    type(persist_error).__name__,
+                )
+                try:
+                    await db.rollback()
+                except Exception as rollback_error:
+                    # Best-effort cleanup during cancellation; the original
+                    # CancelledError must still propagate regardless.
+                    logger.debug(
+                        "Rollback after CANCELLED persist failed for {}: {}",
+                        execution_id,
+                        type(rollback_error).__name__,
+                    )
+            raise
+
         except Exception as e:
             logger.error("Data acquisition failed for {}: {}", interface_name, e)
             metadata_rollback_succeeded = False
