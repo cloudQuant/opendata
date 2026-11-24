@@ -33,3 +33,16 @@ archived in full-suite-environment-failures.txt.
   RUF100/F811/RUF006 closed).
 - Pinned `mypy==2.3.1`: 375 errors on both baseline and branch (net-new = 0).
 - Frontend: eslint 0 error, vue-tsc 0 error, vitest 290 passed.
+
+## Known pre-existing test-ordering issue (not an iter4 regression)
+Running `test_data_subscribe.py` before `test_data_acquisition_direct.py` in
+one pytest session fails 3 `TestCallAkshareFunction` tests with
+"cannot schedule new futures after shutdown". Root cause: the
+`TestClient(app)` lifespan in test_data_subscribe shuts down the module-level
+`DataAcquisitionService._akshare_executor` ThreadPoolExecutor on exit; the
+singleton is not rebuilt, so later tests calling `run_in_executor` fail.
+Reproduced identically on baseline 166f0eead (same 3 failures, same files),
+and `opendata/main.py` executor lifecycle is untouched by iter4. Each test
+file passes in isolation and the affected suites pass when ordered
+differently. Fixing it requires an executor-reset fixture/lazy-singleton
+change, tracked separately from this defect-fix iteration.
