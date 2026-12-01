@@ -46,7 +46,7 @@
 ```toml
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 exclude = ["opendata_http/", "frontend/", ".venv", "htmlcov"]  # 每条根锚定，见下
 
 [tool.ruff.lint]
@@ -87,7 +87,7 @@ A2 层严格配置（落 `pyproject.toml`）：
 
 ```toml
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 explicit_package_bases = true
 disallow_untyped_defs = true
 disallow_incomplete_defs = true

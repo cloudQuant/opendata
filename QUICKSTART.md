@@ -6,7 +6,7 @@ opendata 提供双库数据中台、Web 数据目录、REST 查询及 WebSocket 
 
 ## 1. 安装并配置双库
 
-前提：Python 3.10 以上、Node.js，以及两个已经创建的 MySQL 8 兼容数据库。
+前提：Python 3.11 以上、Node.js，以及两个已经创建的 MySQL 8 兼容数据库。
 元数据库存用户、任务、执行记录和索引；仓库数据库存 ODS/DWD。
 对已有数据库应用迁移前，按[备份恢复手册](docs/operations-backup-restore.md)准备备份。
 
